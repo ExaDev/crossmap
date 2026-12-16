@@ -120,6 +120,12 @@ pub(crate) enum Field {
     Kind,
     Separator,
     Template,
+    Exclude,
+    Cases,
+    Def,
+    MaxDepth,
+    Codec,
+    Params,
     Direction,
     Value,
     Fn,
@@ -139,6 +145,12 @@ impl Field {
             Field::Kind => "kind",
             Field::Separator => "separator",
             Field::Template => "template",
+            Field::Exclude => "exclude",
+            Field::Cases => "cases",
+            Field::Def => "def",
+            Field::MaxDepth => "maxDepth",
+            Field::Codec => "codec",
+            Field::Params => "params",
             Field::Direction => "direction",
             Field::Value => "value",
             Field::Fn => "fn",
@@ -166,7 +178,7 @@ impl RuleShape {
 }
 
 /// The two-way operations, in the order the format lists them.
-pub(crate) const TWO_WAY_SHAPES: [RuleShape; 7] = [
+pub(crate) const TWO_WAY_SHAPES: [RuleShape; 11] = [
     RuleShape {
         op: "move",
         fields: &[Field::Op, Field::From, Field::To, Field::When],
@@ -234,6 +246,50 @@ pub(crate) const TWO_WAY_SHAPES: [RuleShape; 7] = [
         optional: &[Field::When],
         directions: &[],
     },
+    RuleShape {
+        op: "residue",
+        fields: &[
+            Field::Op,
+            Field::From,
+            Field::To,
+            Field::Exclude,
+            Field::When,
+        ],
+        optional: &[Field::From, Field::Exclude, Field::When],
+        directions: &[],
+    },
+    RuleShape {
+        op: "union",
+        fields: &[Field::Op, Field::From, Field::To, Field::Cases, Field::When],
+        optional: &[Field::From, Field::To, Field::When],
+        directions: &[],
+    },
+    RuleShape {
+        op: "recurse",
+        fields: &[
+            Field::Op,
+            Field::From,
+            Field::To,
+            Field::Def,
+            Field::MaxDepth,
+            Field::When,
+        ],
+        optional: &[Field::MaxDepth, Field::When],
+        directions: &[],
+    },
+    RuleShape {
+        op: "codec",
+        fields: &[
+            Field::Op,
+            Field::From,
+            Field::To,
+            Field::Codec,
+            Field::Params,
+            Field::When,
+        ],
+        optional: &[Field::To, Field::Params, Field::When],
+        directions: &[],
+    },
 ];
 
 /// The one-way operations, in the order the format lists them.
@@ -272,8 +328,9 @@ pub(crate) const ONE_WAY_SHAPES: [RuleShape; 3] = [
 ];
 
 /// The fields of a crosswalk document, in the order the format lists them.
-pub(crate) const CROSSWALK_FIELDS: [&str; 6] =
-    ["$schema", "source", "target", "rules", "keep", "oneWay"];
+pub(crate) const CROSSWALK_FIELDS: [&str; 7] = [
+    "$schema", "source", "target", "defs", "rules", "keep", "oneWay",
+];
 
 /// The shape of the operation named `op` among `shapes`.
 fn shape_of<'s>(shapes: &'s [RuleShape], op: Option<&str>) -> Option<&'s RuleShape> {
@@ -289,6 +346,28 @@ pub struct SinglePath {
     pub to: String,
     /// The rule's gate.
     pub when: Option<When>,
+}
+
+/// A named sub-crosswalk defined under top-level `defs`, invoked recursively by [`TwoWayRule::Recurse`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrosswalkDef {
+    /// Two-way rules evaluated within this recursive definition.
+    pub rules: Vec<TwoWayRule>,
+    /// One-way rules evaluated within this recursive definition.
+    pub one_way: Vec<OneWayRule>,
+}
+
+/// One mutually exclusive arm of a [`TwoWayRule::Union`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnionCase {
+    /// Optional predicate evaluated while encoding against the matched `from` value.
+    pub encode_when: Option<When>,
+    /// Optional predicate evaluated while decoding against the matched `to` value.
+    pub decode_when: Option<When>,
+    /// Two-way rules evaluated within this arm.
+    pub rules: Vec<TwoWayRule>,
+    /// One-way rules evaluated within this arm.
+    pub one_way: Vec<OneWayRule>,
 }
 
 /// A two-way rule: both directions derive from it.
@@ -346,6 +425,50 @@ pub enum TwoWayRule {
         /// The rule's gate.
         when: Option<When>,
     },
+    /// Captures unmapped object keys under `from` into `to` while encoding, and restores them while decoding.
+    Residue {
+        /// Optional native-side container path (`None` captures at the document root).
+        from: Option<String>,
+        /// The shared-side path where captured unmapped keys are stored.
+        to: String,
+        /// Optional member keys excluded from residue capture.
+        exclude: Vec<String>,
+        /// The rule's gate.
+        when: Option<When>,
+    },
+    /// Dispatches to the unique matching arm among `cases` using directional predicates.
+    Union {
+        /// Optional native-side container path (`None` transforms at the document root).
+        from: Option<String>,
+        /// Optional shared-side container path (`None` transforms at the document root).
+        to: Option<String>,
+        /// Mutually exclusive transformation arms.
+        cases: Vec<UnionCase>,
+        /// The rule's gate.
+        when: Option<When>,
+    },
+    /// Invokes a named rule definition from top-level `defs` recursively up to `max_depth`.
+    Recurse {
+        /// The native-side path.
+        from: String,
+        /// The shared-side path.
+        to: String,
+        /// Name of a definition in top-level `defs`.
+        def: String,
+        /// Optional recursion limit in `1..=500` (defaults to `64`).
+        max_depth: Option<usize>,
+        /// The rule's gate.
+        when: Option<When>,
+    },
+    /// Applies a named [`crate::ValueCodec`] from a [`crate::CodecRegistry`].
+    Codec {
+        /// The paths and gate.
+        path: SinglePath,
+        /// Registered codec name.
+        codec: String,
+        /// Optional static parameter object passed to the codec.
+        params: Option<Value>,
+    },
 }
 
 impl TwoWayRule {
@@ -359,6 +482,10 @@ impl TwoWayRule {
             TwoWayRule::Split { .. } => "split",
             TwoWayRule::Template { .. } => "template",
             TwoWayRule::Copy { .. } => "copy",
+            TwoWayRule::Residue { .. } => "residue",
+            TwoWayRule::Union { .. } => "union",
+            TwoWayRule::Recurse { .. } => "recurse",
+            TwoWayRule::Codec { .. } => "codec",
         }
     }
 
@@ -369,14 +496,20 @@ impl TwoWayRule {
             | TwoWayRule::Scale { path, .. }
             | TwoWayRule::Enum { path, .. }
             | TwoWayRule::Format { path, .. }
-            | TwoWayRule::Split { path, .. } => path.when.as_ref(),
-            TwoWayRule::Template { when, .. } | TwoWayRule::Copy { when, .. } => when.as_ref(),
+            | TwoWayRule::Split { path, .. }
+            | TwoWayRule::Codec { path, .. } => path.when.as_ref(),
+            TwoWayRule::Template { when, .. }
+            | TwoWayRule::Copy { when, .. }
+            | TwoWayRule::Residue { when, .. }
+            | TwoWayRule::Union { when, .. }
+            | TwoWayRule::Recurse { when, .. } => when.as_ref(),
         }
     }
 }
 
 /// The paths a two-way rule reads and writes, in the order its operation takes and produces values: encode reads
-/// `from` and writes `to`, decode the reverse. Each list is non-empty.
+/// `from` and writes `to`, decode the reverse. Whole-document `residue` or `union` rules leave `from` or `to` empty
+/// when omitted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleSides {
     /// The native-side paths.
@@ -386,7 +519,7 @@ pub struct RuleSides {
 }
 
 /// The sides of a two-way rule: a template reads its fields in its `from` record's order, a copy writes several
-/// targets, and every other rule has one path on each side.
+/// targets, `residue`/`union` omit whole-document root paths, and every other rule has one path on each side.
 pub fn rule_sides(rule: &TwoWayRule) -> RuleSides {
     match rule {
         TwoWayRule::Template { from, to, .. } => RuleSides {
@@ -397,11 +530,24 @@ pub fn rule_sides(rule: &TwoWayRule) -> RuleSides {
             from: vec![from.clone()],
             to: to.clone(),
         },
+        TwoWayRule::Residue { from, to, .. } => RuleSides {
+            from: from.iter().cloned().collect(),
+            to: vec![to.clone()],
+        },
+        TwoWayRule::Union { from, to, .. } => RuleSides {
+            from: from.iter().cloned().collect(),
+            to: to.iter().cloned().collect(),
+        },
+        TwoWayRule::Recurse { from, to, .. } => RuleSides {
+            from: vec![from.clone()],
+            to: vec![to.clone()],
+        },
         TwoWayRule::Move(path)
         | TwoWayRule::Scale { path, .. }
         | TwoWayRule::Enum { path, .. }
         | TwoWayRule::Format { path, .. }
-        | TwoWayRule::Split { path, .. } => RuleSides {
+        | TwoWayRule::Split { path, .. }
+        | TwoWayRule::Codec { path, .. } => RuleSides {
             from: vec![path.from.clone()],
             to: vec![path.to.clone()],
         },
@@ -462,6 +608,7 @@ pub struct Crosswalk {
     schema: Option<String>,
     source: String,
     target: String,
+    defs: Vec<(String, CrosswalkDef)>,
     rules: Vec<TwoWayRule>,
     one_way: Vec<OneWayRule>,
     pub(crate) prepared: OnceLock<Result<Prepared, CrossmapError>>,
@@ -472,6 +619,7 @@ impl PartialEq for Crosswalk {
         self.schema == other.schema
             && self.source == other.source
             && self.target == other.target
+            && self.defs == other.defs
             && self.rules == other.rules
             && self.one_way == other.one_way
     }
@@ -494,6 +642,11 @@ impl Crosswalk {
         &self.target
     }
 
+    /// Named rule definitions under `defs`, invoked recursively by `recurse` rules.
+    pub fn defs(&self) -> &[(String, CrosswalkDef)] {
+        &self.defs
+    }
+
     /// The two-way rules, kept paths included as the moves they stand for.
     pub fn rules(&self) -> &[TwoWayRule] {
         &self.rules
@@ -512,6 +665,17 @@ impl Crosswalk {
         }
         pairs.push(("source".to_owned(), text(&self.source)));
         pairs.push(("target".to_owned(), text(&self.target)));
+        if !self.defs.is_empty() {
+            pairs.push((
+                "defs".to_owned(),
+                Value::Object(
+                    self.defs
+                        .iter()
+                        .map(|(name, def)| (name.clone(), def_value(def)))
+                        .collect(),
+                ),
+            ));
+        }
         pairs.push((
             "rules".to_owned(),
             Value::Array(self.rules.iter().map(two_way_value).collect()),
@@ -567,6 +731,41 @@ fn single(op: &str, path: &SinglePath, extra: Vec<(String, Value)>) -> Value {
     with_when(pairs, path.when.as_ref())
 }
 
+fn def_value(def: &CrosswalkDef) -> Value {
+    let mut pairs = vec![(
+        "rules".to_owned(),
+        Value::Array(def.rules.iter().map(two_way_value).collect()),
+    )];
+    if !def.one_way.is_empty() {
+        pairs.push((
+            "oneWay".to_owned(),
+            Value::Array(def.one_way.iter().map(one_way_value).collect()),
+        ));
+    }
+    Value::Object(pairs)
+}
+
+fn union_case_value(case: &UnionCase) -> Value {
+    let mut pairs = Vec::new();
+    if let Some(when) = &case.encode_when {
+        pairs.push(("encodeWhen".to_owned(), when.json().clone()));
+    }
+    if let Some(when) = &case.decode_when {
+        pairs.push(("decodeWhen".to_owned(), when.json().clone()));
+    }
+    pairs.push((
+        "rules".to_owned(),
+        Value::Array(case.rules.iter().map(two_way_value).collect()),
+    ));
+    if !case.one_way.is_empty() {
+        pairs.push((
+            "oneWay".to_owned(),
+            Value::Array(case.one_way.iter().map(one_way_value).collect()),
+        ));
+    }
+    Value::Object(pairs)
+}
+
 fn two_way_value(rule: &TwoWayRule) -> Value {
     match rule {
         TwoWayRule::Move(path) => single("move", path, Vec::new()),
@@ -620,6 +819,73 @@ fn two_way_value(rule: &TwoWayRule) -> Value {
             ],
             when.as_ref(),
         ),
+        TwoWayRule::Residue {
+            from,
+            to,
+            exclude,
+            when,
+        } => {
+            let mut pairs = vec![("op".to_owned(), text("residue"))];
+            if let Some(from) = from {
+                pairs.push(("from".to_owned(), text(from)));
+            }
+            pairs.push(("to".to_owned(), text(to)));
+            if !exclude.is_empty() {
+                pairs.push((
+                    "exclude".to_owned(),
+                    Value::Array(exclude.iter().map(|key| text(key)).collect()),
+                ));
+            }
+            with_when(pairs, when.as_ref())
+        }
+        TwoWayRule::Union {
+            from,
+            to,
+            cases,
+            when,
+        } => {
+            let mut pairs = vec![("op".to_owned(), text("union"))];
+            if let Some(from) = from {
+                pairs.push(("from".to_owned(), text(from)));
+            }
+            if let Some(to) = to {
+                pairs.push(("to".to_owned(), text(to)));
+            }
+            pairs.push((
+                "cases".to_owned(),
+                Value::Array(cases.iter().map(union_case_value).collect()),
+            ));
+            with_when(pairs, when.as_ref())
+        }
+        TwoWayRule::Recurse {
+            from,
+            to,
+            def,
+            max_depth,
+            when,
+        } => {
+            let mut pairs = vec![
+                ("op".to_owned(), text("recurse")),
+                ("from".to_owned(), text(from)),
+                ("to".to_owned(), text(to)),
+                ("def".to_owned(), text(def)),
+            ];
+            if let Some(max_depth) = max_depth {
+                pairs.push(("maxDepth".to_owned(), Value::Number(*max_depth as f64)));
+            }
+            with_when(pairs, when.as_ref())
+        }
+        TwoWayRule::Codec {
+            path,
+            codec,
+            params,
+        } => {
+            let mut extra = vec![("codec".to_owned(), text(codec))];
+            if let Some(params) = params {
+                extra.push(("params".to_owned(), params.clone()));
+            }
+            single("codec", path, extra)
+        }
     }
 }
 
@@ -855,7 +1121,7 @@ impl Reader {
         let Some(shape) = shape_of(&TWO_WAY_SHAPES, op) else {
             self.issue(
                 &at.key("op"),
-                "Invalid input: expected one of \"move\"|\"scale\"|\"enum\"|\"format\"|\"split\"|\"template\"|\"copy\"",
+                "Invalid input: expected one of \"move\"|\"scale\"|\"enum\"|\"format\"|\"split\"|\"template\"|\"copy\"|\"residue\"|\"union\"|\"recurse\"|\"codec\"",
             );
             return None;
         };
@@ -863,11 +1129,218 @@ impl Reader {
         let rule = match op {
             Some("template") => self.template(at, pairs),
             Some("copy") => self.copy(at, pairs),
+            Some("residue") => self.residue(at, pairs),
+            Some("union") => self.union(at, pairs),
+            Some("recurse") => self.recurse(at, pairs),
             Some(single_op) => self.single(at, single_op, pairs),
             None => None,
         };
         self.strict(at, pairs, &shape.field_names());
         rule.filter(|_| self.issues.len() == before)
+    }
+
+    fn rule_list(
+        &mut self,
+        at: &At,
+        value: Option<&Value>,
+        required: bool,
+    ) -> Option<Vec<TwoWayRule>> {
+        match value {
+            None if !required => Some(Vec::new()),
+            Some(Value::Array(items)) => {
+                let before = self.issues.len();
+                let mut rules = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    if let Some(rule) = self.two_way(&at.index(index), item) {
+                        rules.push(rule);
+                    }
+                }
+                (self.issues.len() == before).then_some(rules)
+            }
+            other => {
+                self.expected(at, "array", other);
+                None
+            }
+        }
+    }
+
+    fn one_way_list(&mut self, at: &At, value: Option<&Value>) -> Option<Vec<OneWayRule>> {
+        match value {
+            None => Some(Vec::new()),
+            Some(Value::Array(items)) => {
+                let before = self.issues.len();
+                let mut rules = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    if let Some(rule) = self.one_way(&at.index(index), item) {
+                        rules.push(rule);
+                    }
+                }
+                (self.issues.len() == before).then_some(rules)
+            }
+            other => {
+                self.expected(at, "array", other);
+                None
+            }
+        }
+    }
+
+    fn non_empty_name(&mut self, at: &At, value: Option<&Value>, label: &str) -> Option<String> {
+        let name = self.string(at, value)?;
+        if name.is_empty() {
+            self.issue(at, format!("{label} must be a non-empty string"));
+            return None;
+        }
+        if name == PROTO {
+            self.issue(at, format!("{label} cannot be {PROTO}"));
+            return None;
+        }
+        Some(name)
+    }
+
+    fn residue(&mut self, at: &At, pairs: &[(String, Value)]) -> Option<TwoWayRule> {
+        let get = |key: &str| member(pairs, key);
+        let from = self.optional_path(&at.key("from"), get("from"));
+        let to = self.path(&at.key("to"), get("to"));
+        let exclude = match get("exclude") {
+            None => Some(Vec::new()),
+            Some(Value::Array(items)) => {
+                let mut keys = Vec::with_capacity(items.len());
+                let mut sound = true;
+                for (index, item) in items.iter().enumerate() {
+                    if let Some(key) = self.non_empty_name(
+                        &at.key("exclude").index(index),
+                        Some(item),
+                        "excluded key",
+                    ) {
+                        keys.push(key);
+                    } else {
+                        sound = false;
+                    }
+                }
+                sound.then_some(keys)
+            }
+            other => {
+                self.expected(&at.key("exclude"), "array", other);
+                None
+            }
+        };
+        let when = self.when(&at.key("when"), get("when"));
+        Some(TwoWayRule::Residue {
+            from: from?,
+            to: to?,
+            exclude: exclude?,
+            when: when?,
+        })
+    }
+
+    fn union_case(&mut self, at: &At, value: &Value) -> Option<UnionCase> {
+        let pairs = self.object(at, value)?;
+        let get = |key: &str| member(pairs, key);
+        let before = self.issues.len();
+        let encode_when = self.when(&at.key("encodeWhen"), get("encodeWhen"));
+        let decode_when = self.when(&at.key("decodeWhen"), get("decodeWhen"));
+        let rules = self.rule_list(&at.key("rules"), get("rules"), true);
+        let one_way = self.one_way_list(&at.key("oneWay"), get("oneWay"));
+        self.strict(at, pairs, &["encodeWhen", "decodeWhen", "rules", "oneWay"]);
+        if self.issues.len() != before {
+            return None;
+        }
+        Some(UnionCase {
+            encode_when: encode_when?,
+            decode_when: decode_when?,
+            rules: rules?,
+            one_way: one_way?,
+        })
+    }
+
+    fn union(&mut self, at: &At, pairs: &[(String, Value)]) -> Option<TwoWayRule> {
+        let get = |key: &str| member(pairs, key);
+        let from = self.optional_path(&at.key("from"), get("from"));
+        let to = self.optional_path(&at.key("to"), get("to"));
+        let cases = match get("cases") {
+            Some(Value::Array(items)) => {
+                if items.is_empty() {
+                    self.issue(
+                        &at.key("cases"),
+                        "union cases must contain at least one case",
+                    );
+                    None
+                } else {
+                    let before = self.issues.len();
+                    let mut parsed = Vec::with_capacity(items.len());
+                    for (index, item) in items.iter().enumerate() {
+                        if let Some(case) = self.union_case(&at.key("cases").index(index), item) {
+                            parsed.push(case);
+                        }
+                    }
+                    (self.issues.len() == before).then_some(parsed)
+                }
+            }
+            other => {
+                self.expected(&at.key("cases"), "array", other);
+                None
+            }
+        };
+        let when = self.when(&at.key("when"), get("when"));
+        Some(TwoWayRule::Union {
+            from: from?,
+            to: to?,
+            cases: cases?,
+            when: when?,
+        })
+    }
+
+    fn recurse(&mut self, at: &At, pairs: &[(String, Value)]) -> Option<TwoWayRule> {
+        let get = |key: &str| member(pairs, key);
+        let from = self.path(&at.key("from"), get("from"));
+        let to = self.path(&at.key("to"), get("to"));
+        let def = self.non_empty_name(&at.key("def"), get("def"), "def");
+        let max_depth = match get("maxDepth") {
+            None => Some(None),
+            Some(Value::Number(depth))
+                if depth.is_finite()
+                    && depth.fract() == 0.0
+                    && *depth >= 1.0
+                    && *depth <= 500.0 =>
+            {
+                Some(Some(*depth as usize))
+            }
+            Some(Value::Number(_)) => {
+                self.issue(
+                    &at.key("maxDepth"),
+                    "maxDepth must be an integer between 1 and 500",
+                );
+                None
+            }
+            other => {
+                self.expected(&at.key("maxDepth"), "number", other);
+                None
+            }
+        };
+        let when = self.when(&at.key("when"), get("when"));
+        Some(TwoWayRule::Recurse {
+            from: from?,
+            to: to?,
+            def: def?,
+            max_depth: max_depth?,
+            when: when?,
+        })
+    }
+
+    fn def_body(&mut self, at: &At, value: &Value) -> Option<CrosswalkDef> {
+        let pairs = self.object(at, value)?;
+        let get = |key: &str| member(pairs, key);
+        let before = self.issues.len();
+        let rules = self.rule_list(&at.key("rules"), get("rules"), true);
+        let one_way = self.one_way_list(&at.key("oneWay"), get("oneWay"));
+        self.strict(at, pairs, &["rules", "oneWay"]);
+        if self.issues.len() != before {
+            return None;
+        }
+        Some(CrosswalkDef {
+            rules: rules?,
+            one_way: one_way?,
+        })
     }
 
     fn single(&mut self, at: &At, op: &str, pairs: &[(String, Value)]) -> Option<TwoWayRule> {
@@ -894,6 +1367,21 @@ impl Reader {
             "split" => self
                 .separator(&at.key("separator"), get("separator"))
                 .map(Rest::Split),
+            "codec" => {
+                let codec = self.non_empty_name(&at.key("codec"), get("codec"), "codec");
+                let params = match get("params") {
+                    None => Some(None),
+                    Some(value @ Value::Object(_)) => Some(Some(without_prototype_keys(value))),
+                    other => {
+                        self.expected(&at.key("params"), "object", other);
+                        None
+                    }
+                };
+                match (codec, params) {
+                    (Some(codec), Some(params)) => Some(Rest::Codec(codec, params)),
+                    _ => None,
+                }
+            }
             _ => None,
         };
         let (from, to, when, rest) = (from?, to?, when?, rule?);
@@ -917,6 +1405,11 @@ impl Reader {
             }
             Rest::Format(kind) => TwoWayRule::Format { path, kind },
             Rest::Split(separator) => TwoWayRule::Split { path, separator },
+            Rest::Codec(codec, params) => TwoWayRule::Codec {
+                path,
+                codec,
+                params,
+            },
         })
     }
 
@@ -1186,6 +1679,7 @@ enum Rest {
     Enum(Vec<(String, String)>, Vec<(String, String)>),
     Format(FormatKind),
     Split(String),
+    Codec(String, Option<Value>),
 }
 
 /// A JSON value with every `__proto__` key removed, as trilean's JSON value schema reads a value.
@@ -1223,6 +1717,28 @@ pub fn parse_crosswalk(document: &Value) -> Result<Crosswalk, CrossmapError> {
     };
     let source = reader.string(&root.key("source"), get("source"));
     let target = reader.string(&root.key("target"), get("target"));
+    let mut defs = Vec::new();
+    match get("defs") {
+        None => {}
+        Some(Value::Object(entries)) => {
+            for (name, body) in js::ordered_pairs(entries) {
+                let entry_at = root.key("defs").key(name);
+                if name.is_empty() || name == PROTO {
+                    reader.issue(
+                        &entry_at,
+                        if name.is_empty() {
+                            "def name must be non-empty"
+                        } else {
+                            "def name cannot be __proto__"
+                        },
+                    );
+                } else if let Some(def) = reader.def_body(&entry_at, body) {
+                    defs.push((name.clone(), def));
+                }
+            }
+        }
+        Some(other) => reader.expected(&root.key("defs"), "object", Some(other)),
+    }
     let mut rules = Vec::new();
     match get("rules") {
         None => {}
@@ -1268,6 +1784,7 @@ pub fn parse_crosswalk(document: &Value) -> Result<Crosswalk, CrossmapError> {
             schema,
             source,
             target,
+            defs,
             rules,
             one_way,
             prepared: OnceLock::new(),

@@ -19,16 +19,10 @@ use crate::crosswalk::{
 use crate::js::canonical_json;
 use crate::path::{MAX_INDEX_DIGITS, PROTO};
 
-/// The version of the trilean npm package whose published schema the `when` reference names.
-///
-/// It is the trilean release the format's predicate grammar is pinned to, and this constant is that pin's one source:
-/// the schema, the conformance runner's `{trileanVersion}` and the packages' schema file all take it from here. It is
-/// the release the schema named before the port, which the workspace's tooling tests check against the pre-port schema
-/// file. It is independent of the version of trilean's Rust crates the codec evaluates predicates with, whose grammar
-/// that schema describes.
-pub const TRILEAN_VERSION: &str = "1.9.0";
+/// The version of the trilean crate this workspace validates against and references.
+pub const TRILEAN_VERSION: &str = "3.9.0";
 
-/// The version of the crate, which names the published schema in its `$id`.
+/// The version of the crate.
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The dialect the document is written in.
@@ -37,12 +31,24 @@ const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 /// The name under `$defs` of the definition of a crosswalk, which the document's root refers to.
 const CROSSWALK: &str = "Crosswalk";
 
+/// The name under `$defs` of a named sub-crosswalk inside top-level `defs`.
+const CROSSWALK_DEF: &str = "CrosswalkDef";
+
+/// The name under `$defs` of a tagged union arm.
+const UNION_CASE: &str = "UnionCase";
+
+/// The name under `$defs` of a two-way rule.
+const TWO_WAY_RULE: &str = "TwoWayRule";
+
+/// The name under `$defs` of a one-way rule.
+const ONE_WAY_RULE: &str = "OneWayRule";
+
 /// The name under `$defs` of the reference to trilean's predicate schema.
 const WHEN: &str = "When";
 
 /// The name under `$defs` of the definition of trilean's expression tree, as Zod wrote it among the definitions shared
 /// by the crosswalk and trilean's predicate tree. Nothing in the crosswalk refers to it since `When` became an external
-/// reference; it is kept so the published document does not change.
+/// reference; it is kept so the published document preserves legacy shared definitions.
 const EXPRESSION: &str = "schema0";
 
 /// The name under `$defs` of the definition of any JSON value, which a `default` rule's `value` and trilean's
@@ -54,12 +60,12 @@ const BARE_CLASS: &str = "[A-Za-z0-9_-]";
 
 /// The address of the schema this crate's format is published as.
 pub fn schema_id() -> String {
-    format!("https://cdn.jsdelivr.net/npm/crossmap@{PACKAGE_VERSION}/schemas/crossmap.schema.json")
+    "https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json".to_owned()
 }
 
-/// The address of the trilean schema the `when` reference resolves in: the one published with [`TRILEAN_VERSION`].
+/// The address of the trilean schema the `when` reference resolves in.
 pub fn trilean_schema_id() -> String {
-    format!("https://cdn.jsdelivr.net/npm/trilean@{TRILEAN_VERSION}/schemas/trilean.schema.json")
+    "https://raw.githubusercontent.com/ExaDev/trilean/main/schemas/trilean.schema.json".to_owned()
 }
 
 /// The pattern a path string matches: the path grammar of [`crate::is_path`], as an ECMAScript pattern with the `u` flag.
@@ -76,6 +82,11 @@ fn placeholder_pattern() -> String {
     format!("^(?!{PROTO}$)[A-Za-z0-9_]+$")
 }
 
+/// A non-empty name other than `__proto__`.
+fn identifier_pattern() -> String {
+    format!("^(?!{PROTO}$).+$")
+}
+
 /// The JSON Schema document of the crosswalk format.
 pub fn json_schema() -> Value {
     object(vec![
@@ -85,6 +96,10 @@ pub fn json_schema() -> Value {
             "$defs",
             object(vec![
                 (CROSSWALK, crosswalk()),
+                (CROSSWALK_DEF, crosswalk_def()),
+                (UNION_CASE, union_case()),
+                (TWO_WAY_RULE, rules(&TWO_WAY_SHAPES)),
+                (ONE_WAY_RULE, rules(&ONE_WAY_SHAPES)),
                 (
                     WHEN,
                     object(vec![(
@@ -157,6 +172,14 @@ fn path() -> Value {
     ])
 }
 
+fn non_empty_name() -> Value {
+    object(vec![
+        ("type", text("string")),
+        ("minLength", Value::Number(1.0)),
+        ("pattern", text(&identifier_pattern())),
+    ])
+}
+
 fn array(items: Value) -> Value {
     object(vec![("type", text("array")), ("items", items)])
 }
@@ -207,6 +230,19 @@ fn field(shape: &RuleShape, field: Field) -> Value {
             ("minLength", Value::Number(1.0)),
         ]),
         Field::Template => typed("string"),
+        Field::Exclude => array(non_empty_name()),
+        Field::Cases => object(vec![
+            ("type", text("array")),
+            ("items", reference(UNION_CASE)),
+            ("minItems", Value::Number(1.0)),
+        ]),
+        Field::Def | Field::Codec => non_empty_name(),
+        Field::MaxDepth => object(vec![
+            ("type", text("integer")),
+            ("minimum", Value::Number(1.0)),
+            ("maximum", Value::Number(500.0)),
+        ]),
+        Field::Params => typed("object"),
         Field::Direction => directions(shape.directions),
         Field::Value => reference(JSON_VALUE),
         Field::Fn => one_of_names(
@@ -252,18 +288,44 @@ fn defaulted_array(items: Value) -> Value {
     ])
 }
 
+/// One named definition under top-level `defs`.
+fn crosswalk_def() -> Value {
+    properties(
+        vec![
+            ("rules", array(reference(TWO_WAY_RULE))),
+            ("oneWay", defaulted_array(reference(ONE_WAY_RULE))),
+        ],
+        &["rules"],
+        true,
+    )
+}
+
+/// One mutually exclusive arm of a `union` rule.
+fn union_case() -> Value {
+    properties(
+        vec![
+            ("encodeWhen", reference(WHEN)),
+            ("decodeWhen", reference(WHEN)),
+            ("rules", array(reference(TWO_WAY_RULE))),
+            ("oneWay", defaulted_array(reference(ONE_WAY_RULE))),
+        ],
+        &["rules"],
+        true,
+    )
+}
+
 /// The definition of a crosswalk document. Its properties are [`crate::crosswalk::CROSSWALK_FIELDS`], which a test
-/// checks. `rules` carries no `default`, though a document may leave it out as it may `keep` and `oneWay`: the
-/// TypeScript schema gave all three the same default and Zod wrote it for the last two only.
+/// checks.
 fn crosswalk() -> Value {
     properties(
         vec![
             ("$schema", typed("string")),
             ("source", typed("string")),
             ("target", typed("string")),
-            ("rules", array(rules(&TWO_WAY_SHAPES))),
+            ("defs", record(non_empty_name(), reference(CROSSWALK_DEF))),
+            ("rules", array(reference(TWO_WAY_RULE))),
             ("keep", defaulted_array(path())),
-            ("oneWay", defaulted_array(rules(&ONE_WAY_SHAPES))),
+            ("oneWay", defaulted_array(reference(ONE_WAY_RULE))),
         ],
         &["source", "target"],
         true,
@@ -500,6 +562,14 @@ mod tests {
             Field::Kind => text("isoDate"),
             Field::Separator => text(";"),
             Field::Template => text("<{x}>"),
+            Field::Exclude => parse(r#"["ignored"]"#),
+            Field::Cases => parse(
+                r#"[{ "encodeWhen": { "kind": "compare", "op": "eq", "left": { "kind": "reference", "key": "k" }, "right": { "kind": "textLiteral", "value": "x" } }, "rules": [{ "op": "move", "from": "a", "to": "b" }] }]"#,
+            ),
+            Field::Def => text("Node"),
+            Field::MaxDepth => Value::Number(16.0),
+            Field::Codec => text("custom"),
+            Field::Params => parse(r#"{ "unit": "ms" }"#),
             Field::Direction => text("encode"),
             Field::Value => Value::Number(1.0),
             Field::Fn => text("count"),
@@ -528,13 +598,15 @@ mod tests {
 
     fn schema_branches(list: &str) -> Vec<Value> {
         let document = json_schema();
-        at(
-            &document,
-            &["$defs", CROSSWALK, "properties", list, "items", "oneOf"],
-        )
-        .and_then(Value::as_array)
-        .map(<[Value]>::to_vec)
-        .unwrap_or_default()
+        let def = match list {
+            "rules" => TWO_WAY_RULE,
+            "oneWay" => ONE_WAY_RULE,
+            _ => return Vec::new(),
+        };
+        at(&document, &["$defs", def, "oneOf"])
+            .and_then(Value::as_array)
+            .map(<[Value]>::to_vec)
+            .unwrap_or_default()
     }
 
     #[test]
@@ -650,9 +722,18 @@ mod tests {
 
     #[test]
     fn the_when_reference_names_the_pinned_trilean_schema() {
+        let document = json_schema();
         assert_eq!(
-            at(&json_schema(), &["$defs", WHEN, "$ref"]).and_then(Value::as_str),
-            Some(format!("https://cdn.jsdelivr.net/npm/trilean@{TRILEAN_VERSION}/schemas/trilean.schema.json#/$defs/PredicateNode").as_str())
+            at(&document, &["$id"]).and_then(Value::as_str),
+            Some(
+                "https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json"
+            )
+        );
+        assert_eq!(
+            at(&document, &["$defs", WHEN, "$ref"]).and_then(Value::as_str),
+            Some(
+                "https://raw.githubusercontent.com/ExaDev/trilean/main/schemas/trilean.schema.json#/$defs/PredicateNode"
+            )
         );
     }
 }

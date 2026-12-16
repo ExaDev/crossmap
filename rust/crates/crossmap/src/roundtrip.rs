@@ -4,8 +4,9 @@ use json_shape::Value;
 
 use crate::crosswalk::{Crosswalk, Direction, OneWayRule};
 use crate::error::CrossmapError;
-use crate::executor::compile_crosswalk;
+use crate::executor::{compile_crosswalk, decode_with_codecs, encode_with_codecs};
 use crate::js;
+use crate::ops::codec::CodecRegistry;
 use crate::path::{PathStep, TrailStep, format_trail, parse_path};
 
 /// Checks that `decode(encode(sample))` equals every sample on the paths the crosswalk promises to preserve. The paths
@@ -17,6 +18,21 @@ use crate::path::{PathStep, TrailStep, format_trail, parse_path};
 /// [`CrossmapError::Structure`] when the crosswalk fails structural validation, any error encode or decode reports,
 /// and [`CrossmapError::RoundTripMismatch`] naming the sample and path of the first difference.
 pub fn assert_round_trip(crosswalk: &Crosswalk, samples: &[Value]) -> Result<(), CrossmapError> {
+    let empty = CodecRegistry::new();
+    assert_round_trip_with_codecs(crosswalk, samples, &empty)
+}
+
+/// Checks that `decode_with_codecs(encode_with_codecs(sample))` equals every sample on the paths the crosswalk
+/// promises to preserve.
+///
+/// # Errors
+///
+/// As [`assert_round_trip`].
+pub fn assert_round_trip_with_codecs(
+    crosswalk: &Crosswalk,
+    samples: &[Value],
+    codecs: &CodecRegistry,
+) -> Result<(), CrossmapError> {
     let codec = compile_crosswalk(crosswalk)?;
     let mut excluded = Vec::new();
     for rule in crosswalk.one_way() {
@@ -33,7 +49,8 @@ pub fn assert_round_trip(crosswalk: &Crosswalk, samples: &[Value]) -> Result<(),
         excluded.push(parse_path(path)?);
     }
     for (sample_index, sample) in samples.iter().enumerate() {
-        let round_tripped = codec.decode(&codec.encode(sample)?)?;
+        let encoded = encode_with_codecs(codec.crosswalk(), sample, codecs)?;
+        let round_tripped = decode_with_codecs(codec.crosswalk(), &encoded, codecs)?;
         let left = excluded
             .iter()
             .fold(Tree::from(sample), |tree, steps| prune(tree, steps));

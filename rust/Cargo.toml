@@ -23,8 +23,8 @@ crossmap = { path = "crates/crossmap", version = "=0.12.5" }
 # command's pure steps and leaves the reading to its host.
 crossmap-cli = { path = "crates/crossmap-cli", version = "=0.12.5", default-features = false }
 # trilean's predicate trees, their reading and their three-valued evaluator, and the ordered JSON value they are read from, published as trilean-eval and trilean-json-shape and imported under their old names.
-json-shape = { package = "trilean-json-shape", version = "3.0.0" }
-trilean = { package = "trilean-eval", version = "3.0.0" }
+json-shape = { package = "trilean-json-shape", version = "3.9.0" }
+trilean = { package = "trilean-eval", version = "3.9.0" }
 # `float_roundtrip` makes a number literal read as the nearest double, as `JSON.parse` reads it. `raw_value` lets the ordered value's `Serialize` write a number as the text `JSON.stringify` writes. Both as trilean's workspace sets them.
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 serde = "1"

@@ -58,10 +58,13 @@ def locked_member_versions() -> dict[str, str]:
     return {package["name"]: package["version"] for package in tomllib.loads(LOCK.read_text())["package"] if "source" not in package and package["name"] in members}
 
 
-def schema_version() -> str | None:
-    """The crossmap version the committed schema's `$id` names, if it names one."""
-    found = re.search(r"/crossmap@([^/]+)/", json.loads(SCHEMA.read_text())["$id"])
-    return found.group(1) if found else None
+CANONICAL_SCHEMA_ID = "https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json"
+
+
+def schema_id() -> str | None:
+    """The `$id` declared by the committed schema, if present."""
+    found = json.loads(SCHEMA.read_text()).get("$id")
+    return found if isinstance(found, str) else None
 
 
 def disagreements(version: str) -> list[str]:
@@ -79,9 +82,9 @@ def disagreements(version: str) -> list[str]:
             problems.append(f"{LOCK.relative_to(ROOT)}: {name} {found}")
     missing = workspace_members() - locked_member_versions().keys()
     problems.extend(f"{LOCK.relative_to(ROOT)}: no entry for {name}" for name in sorted(missing))
-    found_schema = schema_version()
-    if found_schema != version:
-        problems.append(f"{SCHEMA.relative_to(ROOT)}: $id names version {found_schema}")
+    found_schema = schema_id()
+    if found_schema != CANONICAL_SCHEMA_ID:
+        problems.append(f"{SCHEMA.relative_to(ROOT)}: $id is {found_schema!r}, expected {CANONICAL_SCHEMA_ID!r}")
     return problems
 
 

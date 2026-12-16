@@ -1,0 +1,130 @@
+{
+  "cases": [
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "codec": "iso",
+            "from": "ts",
+            "op": "codec"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "crosswalk": {
+          "oneWay": [],
+          "rules": [
+            {
+              "codec": "iso",
+              "from": "ts",
+              "op": "codec",
+              "to": "ts"
+            }
+          ],
+          "source": "n",
+          "target": "s"
+        }
+      },
+      "from": "crossmap N04 extension: codec rule fills omitted to with from",
+      "id": "ops.codec.1",
+      "kind": "parse"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "codec": "",
+            "from": "ts",
+            "op": "codec",
+            "to": "ts"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "error": {
+          "class": "CrosswalkSyntaxError",
+          "messageContains": [
+            "codec"
+          ],
+          "minIssues": 1
+        }
+      },
+      "from": "crossmap N04 extension: empty codec name raises CrosswalkSyntaxError",
+      "id": "ops.codec.2",
+      "kind": "parse"
+    },
+    {
+      "document": {
+        "rules": [
+          {
+            "codec": "iso",
+            "from": "ts",
+            "op": "codec",
+            "params": {
+              "tz": "UTC"
+            },
+            "to": "isoTs"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": true,
+      "from": "crossmap N04 extension: schema validates codec rule with params object",
+      "id": "ops.codec.3",
+      "kind": "schema-validates"
+    },
+    {
+      "document": {
+        "rules": [
+          {
+            "from": "ts",
+            "op": "codec",
+            "to": "isoTs"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": false,
+      "from": "crossmap N04 extension: schema refuses codec rule missing codec field",
+      "id": "ops.codec.4",
+      "kind": "schema-validates"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "codec": "iso",
+            "from": "ts",
+            "op": "codec",
+            "to": "isoTs"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "direction": "encode",
+      "document": {
+        "ts": 123
+      },
+      "expect": {
+        "error": {
+          "class": "RuleApplicationError",
+          "messageContains": [
+            "unknown codec: iso"
+          ],
+          "path": "ts",
+          "ruleIndex": 0
+        }
+      },
+      "from": "crossmap N04 extension: unregistered codec name fails with RuleApplicationError",
+      "id": "ops.codec.5",
+      "kind": "run"
+    }
+  ]
+}

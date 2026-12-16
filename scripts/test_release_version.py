@@ -47,12 +47,6 @@ class ReleaseVersionTest(unittest.TestCase):
         old = run(self.root, "get").stdout.strip()
         self.assertEqual(run(self.root, "set", "7.8.9-rc.1").returncode, 0)
 
-        result = run(self.root, "check")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, "schemas/crossmap.schema.json: $id names version " + old + ", and rust/Cargo.toml has 7.8.9-rc.1\n")
-
-        schema = self.root / "schemas" / "crossmap.schema.json"
-        schema.write_text(schema.read_text().replace(f"/crossmap@{old}/", "/crossmap@7.8.9-rc.1/"))
         result = run(self.root, "get")
         self.assertEqual((result.returncode, result.stdout), (0, "7.8.9-rc.1\n"), result.stderr)
 
@@ -65,6 +59,12 @@ class ReleaseVersionTest(unittest.TestCase):
         lock = tomllib.loads((self.root / "rust" / "Cargo.lock").read_text())["package"]
         self.assertTrue(all(package["version"] != "7.8.9-rc.1" for package in lock if "source" in package))
         self.assertEqual(json.loads((self.root / "packages" / "crossmap" / "package.json").read_text())["version"], "7.8.9-rc.1")
+
+        schema = self.root / "schemas" / "crossmap.schema.json"
+        schema.write_text(schema.read_text().replace("/ExaDev/crossmap/", "/other/repo/"))
+        bad = run(self.root, "check")
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("schemas/crossmap.schema.json: $id is", bad.stderr)
 
     def test_a_disagreeing_file_is_named(self) -> None:
         manifest = self.root / "packages" / "crossmap" / "package.json"

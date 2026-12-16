@@ -21,41 +21,7 @@ const BINDING: &str = "crossmap-wasm";
 /// The stem of the files `wasm-bindgen` writes (`<glue>.js`, `<glue>_bg.wasm`).
 const GLUE: &str = "crossmap";
 
-/// The package's JavaScript and declarations, kept beside the binding crate and copied into `dist` as they are.
-const STATIC_FILES: [(&str, &str); 8] = [
-    (
-        "index.js",
-        include_str!("../../bindings/crossmap-wasm/js/index.js"),
-    ),
-    (
-        "index.d.ts",
-        include_str!("../../bindings/crossmap-wasm/js/index.d.ts"),
-    ),
-    (
-        "api.js",
-        include_str!("../../bindings/crossmap-wasm/js/api.js"),
-    ),
-    (
-        "api.d.ts",
-        include_str!("../../bindings/crossmap-wasm/js/api.d.ts"),
-    ),
-    (
-        "errors.js",
-        include_str!("../../bindings/crossmap-wasm/js/errors.js"),
-    ),
-    (
-        "errors.d.ts",
-        include_str!("../../bindings/crossmap-wasm/js/errors.d.ts"),
-    ),
-    (
-        "cli.js",
-        include_str!("../../bindings/crossmap-wasm/js/cli.js"),
-    ),
-    (
-        "read-source.js",
-        include_str!("../../bindings/crossmap-wasm/js/read-source.js"),
-    ),
-];
+use crate::npm_assets::STATIC_FILES;
 
 /// The files of `dist` the manifest's `exports`, `imports` and `bin` point at.
 const ENTRY_POINTS: [&str; 6] = [

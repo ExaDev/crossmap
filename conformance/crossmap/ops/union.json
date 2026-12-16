@@ -1,0 +1,486 @@
+{
+  "cases": [
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "cases": [
+              {
+                "decodeWhen": {
+                  "kind": "textCompare",
+                  "left": {
+                    "key": "t",
+                    "kind": "reference"
+                  },
+                  "op": "equals",
+                  "right": {
+                    "kind": "textLiteral",
+                    "value": "A"
+                  }
+                },
+                "encodeWhen": {
+                  "kind": "textCompare",
+                  "left": {
+                    "key": "k",
+                    "kind": "reference"
+                  },
+                  "op": "equals",
+                  "right": {
+                    "kind": "textLiteral",
+                    "value": "a"
+                  }
+                },
+                "rules": [
+                  {
+                    "from": "k",
+                    "op": "move",
+                    "to": "t"
+                  }
+                ]
+              }
+            ],
+            "op": "union"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "crosswalk": {
+          "oneWay": [],
+          "rules": [
+            {
+              "cases": [
+                {
+                  "decodeWhen": {
+                    "kind": "textCompare",
+                    "left": {
+                      "key": "t",
+                      "kind": "reference"
+                    },
+                    "op": "equals",
+                    "right": {
+                      "kind": "textLiteral",
+                      "value": "A"
+                    }
+                  },
+                  "encodeWhen": {
+                    "kind": "textCompare",
+                    "left": {
+                      "key": "k",
+                      "kind": "reference"
+                    },
+                    "op": "equals",
+                    "right": {
+                      "kind": "textLiteral",
+                      "value": "a"
+                    }
+                  },
+                  "rules": [
+                    {
+                      "from": "k",
+                      "op": "move",
+                      "to": "t"
+                    }
+                  ]
+                }
+              ],
+              "op": "union"
+            }
+          ],
+          "source": "n",
+          "target": "s"
+        }
+      },
+      "from": "crossmap N04 extension: union rule parses cleanly",
+      "id": "ops.union.1",
+      "kind": "parse"
+    },
+    {
+      "document": {
+        "rules": [
+          {
+            "cases": [
+              {
+                "encodeWhen": {
+                  "kind": "compare",
+                  "left": {
+                    "key": "k",
+                    "kind": "reference"
+                  },
+                  "op": "eq",
+                  "right": {
+                    "kind": "numberLiteral",
+                    "value": 1
+                  }
+                },
+                "oneWay": [
+                  {
+                    "direction": "encode",
+                    "op": "default",
+                    "to": "kind",
+                    "value": "one"
+                  }
+                ],
+                "rules": [
+                  {
+                    "from": "v",
+                    "op": "move",
+                    "to": "text"
+                  }
+                ]
+              }
+            ],
+            "from": "events[]",
+            "op": "union",
+            "to": "records[]"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": true,
+      "from": "crossmap N04 extension: schema validates union rule with nested oneWay",
+      "id": "ops.union.2",
+      "kind": "schema-validates"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "from": "id",
+            "op": "move",
+            "to": "entryId"
+          },
+          {
+            "cases": [
+              {
+                "decodeWhen": {
+                  "kind": "textCompare",
+                  "left": {
+                    "key": "type",
+                    "kind": "reference"
+                  },
+                  "op": "equals",
+                  "right": {
+                    "kind": "textLiteral",
+                    "value": "message"
+                  }
+                },
+                "encodeWhen": {
+                  "kind": "textCompare",
+                  "left": {
+                    "key": "kind",
+                    "kind": "reference"
+                  },
+                  "op": "equals",
+                  "right": {
+                    "kind": "textLiteral",
+                    "value": "msg"
+                  }
+                },
+                "rules": [
+                  {
+                    "from": "kind",
+                    "map": {
+                      "msg": "message"
+                    },
+                    "mapBack": {
+                      "message": "msg"
+                    },
+                    "op": "enum",
+                    "to": "type"
+                  },
+                  {
+                    "from": "body",
+                    "op": "move",
+                    "to": "content"
+                  }
+                ]
+              },
+              {
+                "decodeWhen": {
+                  "kind": "textCompare",
+                  "left": {
+                    "key": "type",
+                    "kind": "reference"
+                  },
+                  "op": "equals",
+                  "right": {
+                    "kind": "textLiteral",
+                    "value": "heartbeat"
+                  }
+                },
+                "encodeWhen": {
+                  "kind": "textCompare",
+                  "left": {
+                    "key": "kind",
+                    "kind": "reference"
+                  },
+                  "op": "equals",
+                  "right": {
+                    "kind": "textLiteral",
+                    "value": "ping"
+                  }
+                },
+                "rules": [
+                  {
+                    "from": "kind",
+                    "map": {
+                      "ping": "heartbeat"
+                    },
+                    "mapBack": {
+                      "heartbeat": "ping"
+                    },
+                    "op": "enum",
+                    "to": "type"
+                  }
+                ]
+              }
+            ],
+            "op": "union"
+          },
+          {
+            "op": "residue",
+            "to": "extra"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "ok": true
+      },
+      "from": "crossmap N04 extension: root union composes with sibling move and root residue",
+      "id": "ops.union.3",
+      "kind": "round-trip",
+      "samples": [
+        {
+          "body": "hi",
+          "id": "1",
+          "kind": "msg",
+          "note": "kept"
+        },
+        {
+          "id": "2",
+          "kind": "ping"
+        }
+      ]
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "cases": [
+              {
+                "decodeWhen": {
+                  "kind": "textCompare",
+                  "left": {
+                    "key": "tag",
+                    "kind": "reference"
+                  },
+                  "op": "equals",
+                  "right": {
+                    "kind": "textLiteral",
+                    "value": "one"
+                  }
+                },
+                "encodeWhen": {
+                  "kind": "compare",
+                  "left": {
+                    "key": "k",
+                    "kind": "reference"
+                  },
+                  "op": "eq",
+                  "right": {
+                    "kind": "numberLiteral",
+                    "value": 1
+                  }
+                },
+                "oneWay": [
+                  {
+                    "direction": "encode",
+                    "op": "default",
+                    "to": "tag",
+                    "value": "one"
+                  },
+                  {
+                    "direction": "decode",
+                    "op": "default",
+                    "to": "k",
+                    "value": 1
+                  }
+                ],
+                "rules": [
+                  {
+                    "from": "v",
+                    "op": "move",
+                    "to": "text"
+                  }
+                ]
+              }
+            ],
+            "from": "events[]",
+            "op": "union",
+            "to": "records[]"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "ok": true
+      },
+      "from": "crossmap N04 extension: array union round-trips elements and empty arrays",
+      "id": "ops.union.4",
+      "kind": "round-trip",
+      "samples": [
+        {
+          "events": [
+            {
+              "k": 1,
+              "v": "ok"
+            }
+          ]
+        },
+        {
+          "events": []
+        }
+      ]
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "cases": [
+              {
+                "encodeWhen": {
+                  "kind": "textCompare",
+                  "left": {
+                    "key": "k",
+                    "kind": "reference"
+                  },
+                  "op": "equals",
+                  "right": {
+                    "kind": "textLiteral",
+                    "value": "a"
+                  }
+                },
+                "rules": [
+                  {
+                    "from": "v",
+                    "op": "move",
+                    "to": "out"
+                  }
+                ]
+              }
+            ],
+            "op": "union"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "direction": "encode",
+      "document": {
+        "k": "b",
+        "v": 1
+      },
+      "expect": {
+        "error": {
+          "class": "RuleApplicationError",
+          "messageContains": [
+            "no union case matched"
+          ],
+          "path": "(root)",
+          "ruleIndex": 0
+        }
+      },
+      "from": "crossmap N04 extension: union raises RuleApplicationError when zero cases match",
+      "id": "ops.union.5",
+      "kind": "run"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "cases": [
+              {
+                "rules": [
+                  {
+                    "from": "a",
+                    "op": "move",
+                    "to": "x"
+                  }
+                ]
+              },
+              {
+                "rules": [
+                  {
+                    "from": "a",
+                    "op": "move",
+                    "to": "x"
+                  }
+                ]
+              }
+            ],
+            "op": "union"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "direction": "encode",
+      "document": {
+        "a": 1
+      },
+      "expect": {
+        "error": {
+          "class": "RuleApplicationError",
+          "messageContains": [
+            "exactly one"
+          ],
+          "path": "(root)",
+          "ruleIndex": 0
+        }
+      },
+      "from": "crossmap N04 extension: union raises RuleApplicationError when multiple cases match",
+      "id": "ops.union.6",
+      "kind": "run"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "cases": [
+              {
+                "rules": [
+                  {
+                    "from": "a",
+                    "op": "move",
+                    "to": "b"
+                  }
+                ]
+              }
+            ],
+            "op": "union",
+            "to": "out[]"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "issues": [
+          {
+            "message": "union rule with omitted source root cannot iterate wildcards in to (out[])",
+            "ruleIndex": 0
+          }
+        ]
+      },
+      "from": "crossmap N04 extension: validate rejects union with omitted source root and wildcard target",
+      "id": "ops.union.7",
+      "kind": "validate"
+    }
+  ]
+}

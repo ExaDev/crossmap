@@ -1,0 +1,297 @@
+{
+  "cases": [
+    {
+      "crosswalk": {
+        "defs": {
+          "Node": {
+            "rules": [
+              {
+                "from": "v",
+                "op": "move",
+                "to": "val"
+              }
+            ]
+          }
+        },
+        "rules": [
+          {
+            "def": "Node",
+            "from": "root",
+            "op": "recurse",
+            "to": "tree"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "crosswalk": {
+          "defs": {
+            "Node": {
+              "rules": [
+                {
+                  "from": "v",
+                  "op": "move",
+                  "to": "val"
+                }
+              ]
+            }
+          },
+          "oneWay": [],
+          "rules": [
+            {
+              "def": "Node",
+              "from": "root",
+              "op": "recurse",
+              "to": "tree"
+            }
+          ],
+          "source": "n",
+          "target": "s"
+        }
+      },
+      "from": "crossmap N04 extension: defs and recurse parse cleanly",
+      "id": "ops.recurse.1",
+      "kind": "parse"
+    },
+    {
+      "document": {
+        "defs": {
+          "Node": {
+            "rules": [
+              {
+                "from": "label",
+                "op": "move",
+                "to": "title"
+              },
+              {
+                "def": "Node",
+                "from": "children[]",
+                "maxDepth": 16,
+                "op": "recurse",
+                "to": "kids[]"
+              }
+            ]
+          }
+        },
+        "rules": [
+          {
+            "def": "Node",
+            "from": "root",
+            "op": "recurse",
+            "to": "tree"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": true,
+      "from": "crossmap N04 extension: schema validates crosswalk with defs and recurse maxDepth",
+      "id": "ops.recurse.2",
+      "kind": "schema-validates"
+    },
+    {
+      "crosswalk": {
+        "defs": {
+          "Node": {
+            "rules": [
+              {
+                "from": "label",
+                "op": "move",
+                "to": "title"
+              },
+              {
+                "def": "Node",
+                "from": "children[]",
+                "op": "recurse",
+                "to": "subtrees[]"
+              }
+            ]
+          }
+        },
+        "rules": [
+          {
+            "def": "Node",
+            "from": "root",
+            "op": "recurse",
+            "to": "tree"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "ok": true
+      },
+      "from": "crossmap N04 extension: recurse round-trips recursive trees with omitted leaf and empty array children",
+      "id": "ops.recurse.3",
+      "kind": "round-trip",
+      "samples": [
+        {
+          "root": {
+            "children": [
+              {
+                "label": "leaf"
+              },
+              {
+                "children": [
+                  {
+                    "children": [],
+                    "label": "empty"
+                  }
+                ],
+                "label": "branch"
+              }
+            ],
+            "label": "top"
+          }
+        }
+      ]
+    },
+    {
+      "crosswalk": {
+        "defs": {
+          "Even": {
+            "rules": [
+              {
+                "from": "v",
+                "op": "move",
+                "to": "e"
+              },
+              {
+                "def": "Odd",
+                "from": "next",
+                "op": "recurse",
+                "to": "n"
+              }
+            ]
+          },
+          "Odd": {
+            "rules": [
+              {
+                "from": "v",
+                "op": "move",
+                "to": "o"
+              },
+              {
+                "def": "Even",
+                "from": "next",
+                "op": "recurse",
+                "to": "n"
+              }
+            ]
+          }
+        },
+        "rules": [
+          {
+            "def": "Even",
+            "from": "start",
+            "op": "recurse",
+            "to": "start"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "ok": true
+      },
+      "from": "crossmap N04 extension: mutual recursion between defs round-trips cleanly",
+      "id": "ops.recurse.4",
+      "kind": "round-trip",
+      "samples": [
+        {
+          "start": {
+            "next": {
+              "next": {
+                "v": 2
+              },
+              "v": 1
+            },
+            "v": 0
+          }
+        }
+      ]
+    },
+    {
+      "crosswalk": {
+        "defs": {
+          "Node": {
+            "rules": [
+              {
+                "from": "v",
+                "op": "move",
+                "to": "val"
+              },
+              {
+                "def": "Node",
+                "from": "next",
+                "maxDepth": 1,
+                "op": "recurse",
+                "to": "next"
+              }
+            ]
+          }
+        },
+        "rules": [
+          {
+            "def": "Node",
+            "from": "head",
+            "maxDepth": 1,
+            "op": "recurse",
+            "to": "head"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "direction": "encode",
+      "document": {
+        "head": {
+          "next": {
+            "v": 2
+          },
+          "v": 1
+        }
+      },
+      "expect": {
+        "error": {
+          "class": "RuleApplicationError",
+          "messageContains": [
+            "recursion depth limit (1) exceeded"
+          ],
+          "path": "next",
+          "ruleIndex": 1
+        }
+      },
+      "from": "crossmap N04 extension: recurse rejects depth exceeding maxDepth",
+      "id": "ops.recurse.5",
+      "kind": "run"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "def": "Missing",
+            "from": "a",
+            "op": "recurse",
+            "to": "b"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "issues": [
+          {
+            "message": "recurse rule references unknown def: Missing",
+            "ruleIndex": 0
+          }
+        ]
+      },
+      "from": "crossmap N04 extension: validate rejects unknown def name in recurse rule",
+      "id": "ops.recurse.6",
+      "kind": "validate"
+    }
+  ]
+}

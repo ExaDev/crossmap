@@ -164,6 +164,8 @@ Each package has the same functions, spelt in its language's convention. The res
 | `ruleSides(rule)` | `rule_sides(rule)` | `rule_sides(&TwoWayRule)` | the `from` and `to` paths of a two-way rule |
 | `crossmap/schemas/crossmap.schema.json` | `json_schema_text()` | `schema::json_schema_text()` | the [JSON Schema](#json-schema) of the format |
 
+In Rust, `CodecRegistry` and `ValueCodec` alongside `encode_with_codecs`, `decode_with_codecs`, `validate_crosswalk_with_codecs`, and `assert_round_trip_with_codecs` supply host-defined codecs for `op: "codec"` rules.
+
 The errors are `CrossmapError` and its four kinds: `CrosswalkSyntaxError` for a document that is not a crosswalk, `CrosswalkStructureError` for a rule list that parses but cannot execute, `RuleApplicationError` naming the rule and path that failed, and `RoundTripMismatchError` naming the sample and path. In JavaScript and Python each is a class extending `CrossmapError`; in Rust each is a variant of the `CrossmapError` enum (`Syntax`, `Structure`, `RuleApplication`, `RoundTripMismatch`), whose `class_name` gives the name above.
 
 ## Command line
@@ -223,13 +225,13 @@ The exit status is 0 on success, 1 when the library rejects the crosswalk or the
 
 ## The format
 
-A crosswalk is `{ source, target, rules, keep, oneWay }`: two labels naming the shapes, a list of two-way rules, a list of paths carried through unchanged and a list of one-way rules. Only `source` and `target` are required; each list defaults to empty. Rules are `move`, `scale`, `enum`, `format`, `split`, `template` and `copy`, each derived in both directions, and the declared lossy remainder is `drop`, `default` and `aggregate`. A `when` predicate gates any rule.
+A crosswalk is `{ source, target, defs, rules, keep, oneWay }`: two labels naming the shapes, named rule blocks for recursion (`defs`), a list of two-way rules, a list of paths carried through unchanged and a list of one-way rules. Only `source` and `target` are required; each optional collection defaults to empty. Two-way rules are `move`, `scale`, `enum`, `format`, `split`, `template`, `copy`, `residue`, `union`, `recurse`, and `codec`, each derived in both directions, and the declared lossy remainder is `drop`, `default` and `aggregate`. A `when` predicate gates any rule.
 
 [docs/format.md](docs/format.md) is the full reference: paths and wildcards, every rule and when its inverse holds, kept paths, one-way rules, gating, execution, round trips and what the format leaves out.
 
 ## JSON Schema
 
-The crosswalk format is published as a JSON Schema 2020-12 document, canonicalised per RFC 8785. The crate writes it (`crossmap::schema::json_schema_text`, from `rust/crates/crossmap/src/schema.rs`), the repository commits it as `schemas/crossmap.schema.json`, and the tests fail when the committed file is not what the crate writes. The npm package exports it as `crossmap/schemas/crossmap.schema.json` and the Python package returns it from `json_schema_text()`, and the release checks both are byte for byte the crate's. The `when` field is a `$ref` to trilean's published predicate schema, pinned to the trilean release `crossmap::schema::TRILEAN_VERSION` names.
+The crosswalk format is published as a JSON Schema 2020-12 document, canonicalised per RFC 8785, with `$id` at `https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json` (or pinned to a release tag at `https://raw.githubusercontent.com/ExaDev/crossmap/v<version>/schemas/crossmap.schema.json`). The crate writes it (`crossmap::schema::json_schema_text`, from `rust/crates/crossmap/src/schema.rs`), the repository commits it as `schemas/crossmap.schema.json`, and the tests fail when the committed file is not what the crate writes. The npm package exports it as `crossmap/schemas/crossmap.schema.json` and the Python package returns it from `json_schema_text()`, and the release checks both are byte for byte the crate's. The `when` field is a `$ref` to trilean's predicate schema (`https://raw.githubusercontent.com/ExaDev/trilean/main/schemas/trilean.schema.json#/$defs/PredicateNode`, validated against trilean `crossmap::schema::TRILEAN_VERSION`).
 
 ## Development
 

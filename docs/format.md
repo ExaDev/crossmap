@@ -3,7 +3,7 @@
 The full reference for the format that the [crossmap README](../README.md) summarises. The worked examples are in [usage.md](usage.md).
 
 
-A crosswalk is `{ source, target, rules, keep, oneWay }`: two labels naming the shapes, a list of two-way rules, a list of paths carried through unchanged and a list of one-way rules. Only `source` and `target` are required; each list defaults to empty. `parseCrosswalk` validates the syntax and throws one error carrying every issue. `validateCrosswalk` checks the properties of the rule list as a whole, and `compileCrosswalk`, `encode`, `decode` and `assertRoundTrip` run it before anything executes (once per crosswalk object, see [Execution](#execution)).
+A crosswalk is `{ source, target, defs, rules, keep, oneWay }`: two labels naming the shapes, named rule blocks for recursion (`defs`), a list of two-way rules, a list of paths carried through unchanged and a list of one-way rules. Only `source` and `target` are required; each optional collection defaults to empty. `parseCrosswalk` validates the syntax and throws one error carrying every issue. `validateCrosswalk` checks the properties of the rule list as a whole, and `compileCrosswalk`, `encode`, `decode` and `assertRoundTrip` run it before anything executes (once per crosswalk object, see [Execution](#execution)).
 
 ## Paths
 
@@ -17,7 +17,7 @@ Every `from` path and every `to` path is unique across the crosswalk, compared i
 
 ## Two-way rules
 
-Each derives both directions from one declaration. Decode swaps `from` and `to` and applies the inverse. A `template` reads several fields and a `copy` writes several places; all of a rule's paths have the same number of wildcards, a template's fields come from the same element, and each path counts towards the uniqueness of `from` and `to` paths. A rule with one path on each side (`move`, `scale`, `enum`, `format` and `split`) may leave out `to` when it keeps the field at the same path, so `{ op: "move", from: "nodes[].id" }` means `{ op: "move", from: "nodes[].id", to: "nodes[].id" }`; parsing fills it in, so a parsed crosswalk always carries `to`, and the published JSON Schema leaves it optional for those ops.
+Each derives both directions from one declaration. Decode swaps `from` and `to` and applies the inverse. A `template` reads several fields and a `copy` writes several places; all of a rule's paths have the same number of wildcards, a template's fields come from the same element, and each path counts towards the uniqueness of `from` and `to` paths. A rule with one path on each side (`move`, `scale`, `enum`, `format`, `split` and `codec`) may leave out `to` when it keeps the field at the same path, so `{ op: "move", from: "nodes[].id" }` means `{ op: "move", from: "nodes[].id", to: "nodes[].id" }`; parsing fills it in, so a parsed crosswalk always carries `to`, and the published JSON Schema leaves it optional for those ops. `residue` and `union` may omit `from` (or `to` on `union`) to operate on the enclosing document root.
 
 | op | fields | encode | decode | inverse holds when |
 | --- | --- | --- | --- | --- |
@@ -28,6 +28,10 @@ Each derives both directions from one declaration. Decode swaps `from` and `to` 
 | `split` | `separator`: non-empty | cuts the string at every separator | joins the parts with it | no part contains the separator; decode throws otherwise |
 | `template` | `from`: a record of field names to paths, `template`: text with `{name}` placeholders | renders the string fields into the template | splits the text back into the fields | always: every field is used exactly once and a literal separates every two placeholders, checked when the crosswalk is parsed, and encode throws for a value containing the literal that follows its placeholder |
 | `copy` | `from`, `to`: two or more paths | writes the one value at every `to` | reads every copy and writes the value back | always: decode throws when the copies disagree |
+| `residue` | `from` (optional), `to`, `exclude` (optional key list) | captures unmapped keys under `from` (or document root) excluding `exclude`, omitting `to` when empty | restores captured keys back without colliding with mapped fields; refuses keys listed in `exclude` or `__proto__` | always for unexcluded fields |
+| `union` | `from` (optional), `to` (optional), `cases`: non-empty list of `{ encodeWhen?, decodeWhen?, rules, oneWay? }` | evaluates `encodeWhen` per case and executes the unique matching case | evaluates `decodeWhen` per case and executes the unique matching case | `encodeWhen` and `decodeWhen` partition the two shapes 1-to-1 |
+| `recurse` | `from`, `to`, `def` (key in top-level `defs`), `maxDepth` (optional `1..=500`, default `64`) | invokes `def` recursively on matched value(s); an absent path terminates as a base case and `[]` preserves `[]` | invokes `def`'s inverse recursively on matched value(s) up to `maxDepth` | when the referenced `def` holds its round trip and depth stays within `maxDepth` |
+| `codec` | `from`, `to` (optional), `codec`, `params` (optional object) | invokes `ValueCodec::encode` registered under `codec` | invokes `ValueCodec::decode` registered under `codec` | the host codec satisfies `decode(encode(x, params), params) == x` |
 
 For example (a template writes a literal brace as `{{` or `}}`):
 
@@ -45,7 +49,7 @@ For example (a template writes a literal brace as `{{` or `}}`):
 { source: "export", target: "graph/v1", rules: [{ op: "move", from: "meta" }, { op: "move", from: "nodes[].id" }, { op: "move", from: "nodes[].label" }] }
 ```
 
-A kept path is any path a `from` may be, wildcards included, and carries no `when`. `parseCrosswalk` turns each one into its `move`, appended after `rules` in the order listed, so a parsed crosswalk has no `keep` and everything else (validation, execution, round trips) sees only rules. Errors number a kept path as that rule: the n-th kept path is rule `rules.length + n`, counting from zero, and one-way rules are numbered after it. A path kept twice, or kept and also named by a rule, is a repeated path like any other. `keep` names each path it carries: a field that neither a rule nor `keep` names still does not survive encode.
+A kept path is any path a `from` may be, wildcards included, and carries no `when`. `parseCrosswalk` turns each one into its `move`, appended after `rules` in the order listed, so a parsed crosswalk has no `keep` and everything else (validation, execution, round trips) sees only rules. Errors number a kept path as that rule: the n-th kept path is rule `rules.length + n`, counting from zero, and one-way rules are numbered after it. A path kept twice, or kept and also named by a rule, is a repeated path like any other. `keep` names each path it carries: a field that neither a rule nor `keep` names still does not survive encode unless a `residue` rule captures unmapped keys.
 
 ## One-way rules
 
@@ -76,7 +80,7 @@ An element that every rule writing into it skips leaves a gap in the output arra
 
 ## Execution
 
-The executor is pure and synchronous. Encode reads every `from` from the input as given and writes every `to` into a fresh output, so the input is never mutated. A `from` that is absent from the document is a `RuleApplicationError`, never a silent skip. Every document is JSON throughout: a Rust `Value` is JSON by construction, and the npm and Python packages refuse a value that is not JSON at the boundary with a `TypeError` naming where it is, rather than dropping or converting it (each package's README says which values it accepts).
+The executor is pure and synchronous. Encode reads every `from` from the input as given and writes every `to` into a fresh output, so the input is never mutated. A `from` that is absent from the document is a `RuleApplicationError`, never a silent skip (except an omitted recursive path under `recurse`, which terminates as its base case, and omitted optional `residue` containers on decode). Every document is JSON throughout: a Rust `Value` is JSON by construction, and the npm and Python packages refuse a value that is not JSON at the boundary with a `TypeError` naming where it is, rather than dropping or converting it (each package's README says which values it accepts).
 
 A crosswalk is validated and prepared once, the first time it is used: `encode` and `decode` keep the prepared form for each crosswalk, so running one crosswalk over many documents (every instance of a collection, both halves of a round trip) validates it once. `compileCrosswalk(crosswalk)` does the same step explicitly, throwing `CrosswalkStructureError` there rather than on the first run, and returns `{ encode, decode }` taking only the document. The crosswalk is read when it is prepared, so in JavaScript changing a crosswalk object after it has been used has no effect on it; parse a new one instead. A parsed crosswalk cannot be changed in Rust or Python.
 
@@ -92,7 +96,7 @@ codec.decode(shared);
 
 `assertRoundTrip(crosswalk, samples)` encodes and decodes each sample and deep-compares the result with it, leaving out the paths one-way rules touch: a dropped path cannot survive, and a decode-direction default or aggregate inserts a path the sample never had. It throws on the first difference. Its limits follow from the format:
 
-- A crosswalk is a total mapping over the document. A field no rule maps does not survive encode, so a sample carrying one fails its own round trip.
+- Without a `residue` rule, a field no rule maps does not survive encode, so a sample carrying one fails its own round trip.
 - A `scale` with a non-integer factor can fail bit-identity: multiplying and then dividing is exact for integers and powers of two, and can differ in the last bit for factors such as `0.1`. Decode divides and does not multiply by a reciprocal, which is the more accurate route.
 - A `when` must not read a field its own rule moves. Decode evaluates it against the target document, where that path no longer exists, so the rule would skip on the way back. Gate on a separate field that keeps the same path in both shapes, as `digital` does in the catalogue example of [usage.md](usage.md). Static validation cannot decide this, so `assertRoundTrip` is the check.
 - A sample that populates the target of an encode-direction `default` differs from its round trip, because a default only fills an absent target. Leave those paths unset in samples.
@@ -100,9 +104,7 @@ codec.decode(shared);
 
 ## JSON Schema
 
-The crosswalk format is published as a JSON Schema 2020-12 document, canonicalised per RFC 8785. The crate writes it (`crossmap::schema::json_schema_text`, from `rust/crates/crossmap/src/schema.rs`), the repository commits it as `schemas/crossmap.schema.json`, and the tests fail when the committed file is not what the crate writes. The npm package exports it as `crossmap/schemas/crossmap.schema.json` and the Python package returns it from `json_schema_text()`, and the release checks both are byte for byte the crate's. It describes a crosswalk as a document may be written, so what `parseCrosswalk` fills in (the `rules`, `keep` and `oneWay` lists, a single-path rule's `to`) is optional in it. The `when` field is a `$ref` to trilean's published predicate schema, pinned to the trilean release `crossmap::schema::TRILEAN_VERSION` names, so the predicate grammar has one source of truth.
-
-The schema is byte for byte the one the original TypeScript implementation generated from its Zod definitions, apart from the version its `$id` names: the crate's tests compare it with that file, kept as `rust/tests/fixtures/pre-port-crossmap.schema.json`.
+The crosswalk format is published as a JSON Schema 2020-12 document, canonicalised per RFC 8785, with canonical `$id` `https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json` (pin releases with `https://raw.githubusercontent.com/ExaDev/crossmap/v<version>/schemas/crossmap.schema.json`). The crate writes it (`crossmap::schema::json_schema_text`, from `rust/crates/crossmap/src/schema.rs`), the repository commits it as `schemas/crossmap.schema.json`, and the tests fail when the committed file is not what the crate writes. The npm package exports it as `crossmap/schemas/crossmap.schema.json` and the Python package returns it from `json_schema_text()`, and the release checks both are byte for byte the crate's. It describes a crosswalk as a document may be written, so what `parseCrosswalk` fills in (the `defs`, `rules`, `keep` and `oneWay` lists, optional root `from`/`to`, a single-path rule's `to`) is optional in it. The `when` field is a `$ref` to trilean's canonical predicate schema (`https://raw.githubusercontent.com/ExaDev/trilean/main/schemas/trilean.schema.json#/$defs/PredicateNode`, aligned with trilean `crossmap::schema::TRILEAN_VERSION`), so the predicate grammar has one source of truth.
 
 ## Not in this version
 

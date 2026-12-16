@@ -45,7 +45,8 @@ function npm(args, cwd) {
 const work = mkdtempSync(join(tmpdir(), "crossmap-packed-"));
 let status = 1;
 try {
-  const [packed] = JSON.parse(npm(["pack", "--json", "--pack-destination", work], packageDirectory));
+  const packedOutput = JSON.parse(npm(["pack", "--json", "--pack-destination", work], packageDirectory));
+  const packed = Array.isArray(packedOutput) ? packedOutput[0] : Object.values(packedOutput)[0];
   const files = packed.files.map((file) => file.path);
   const schemas = files.filter((path) => /^schemas\/[^/]+\.schema\.json$/u.test(path));
   const unexpected = files.filter((path) => !PUBLISHED.has(path) && !schemas.includes(path));

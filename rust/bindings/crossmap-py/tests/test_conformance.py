@@ -19,8 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-import crosswalk_codec
 import pytest
+
+import crosswalk_codec
 from crosswalk_codec import (
     CrossmapError,
     CrosswalkIssue,
@@ -36,8 +37,7 @@ from crosswalk_codec import (
     rule_sides,
     validate_crosswalk,
 )
-from crosswalk_codec import _native as native
-
+from crosswalk_codec import crosswalk_codec as native
 from tests.jsvalue import same, stringify
 
 if TYPE_CHECKING:

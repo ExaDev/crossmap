@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json",
   "rules": [
     {
       "from": "consignmentId",

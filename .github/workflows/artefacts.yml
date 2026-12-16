@@ -135,7 +135,7 @@ jobs:
         run: |
           "$VENV_PYTHON" -m ruff check .
           "$VENV_PYTHON" -m ruff format --check .
-          "$VENV_PYTHON" -m mypy python tests
+          "$VENV_PYTHON" -m mypy tests
       # A musllinux wheel loads only against musl, so it is installed and tested in Alpine's Python image, pinned by digest, with the checkout mounted for the corpus the suite reads. The container is run directly rather than as the job's container, because GitHub's JavaScript actions do not run in an Alpine container.
       - name: Run the suite against the wheel installed in Alpine
         if: matrix.test == 'alpine'
