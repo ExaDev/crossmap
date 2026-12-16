@@ -32,20 +32,19 @@ Issues = "https://github.com/ExaDev/crossmap/issues"
 Changelog = "https://github.com/ExaDev/crossmap/blob/main/CHANGELOG.md"
 
 [project.scripts]
-crossmap = "crosswalk_codec._command:main"
+crossmap = "crosswalk_codec.crosswalk_codec:_cli_main"
 
 [dependency-groups]
 test = ["pytest>=9", "mypy>=1.19", "ruff>=0.14"]
 
 [tool.maturin]
-python-source = "python"
-module-name = "crosswalk_codec._native"
+module-name = "crosswalk_codec"
 manifest-path = "Cargo.toml"
+include = [{ path = "crosswalk_codec.pyi", format = "sdist" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The test helpers import as `tests.*`; the package itself comes only from the installed wheel, since its source sits
-# under `python/`, which is not on the path.
+# The test helpers import as `tests.*`; the package itself comes only from the installed wheel.
 pythonpath = ["."]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-p", "no:cacheprovider"]
 xfail_strict = true

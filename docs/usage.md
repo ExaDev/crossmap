@@ -2,7 +2,7 @@
 
 The worked examples of the [crossmap README](../README.md), each in JavaScript, Python and Rust. Every block is run in its own package's test suite (the Rust blocks as the crate's doctests), so none can show code that does not build or run.
 
-A crosswalk does not depend on what the dataset is about. The three examples below map a table, a graph and a nested record to a shared shape with the same small set of rules, and each one holds its round trip. Each is shown in JavaScript, Python and Rust; the crosswalk is the same JSON document in all three.
+A crosswalk does not depend on what the dataset is about. The three examples below map a table, a graph and a nested record to a shared shape with the same small set of rules, and each one holds its round trip. Each is shown in JavaScript, Python and Rust; the crosswalk is the same JSON document in all three, and standalone documents may declare `"$schema": "https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json"`.
 
 In Rust a document is a `crossmap::Value`, an ordered JSON value read with serde_json, whose numbers are doubles as JavaScript reads them. In JavaScript it is the value `JSON.parse` would return, and in Python the `dict`, `list`, `str`, number, `bool` and `None` values `json.loads` would return.
 

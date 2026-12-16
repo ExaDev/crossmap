@@ -1,0 +1,281 @@
+{
+  "cases": [
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "op": "residue",
+            "to": "extra"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "crosswalk": {
+          "oneWay": [],
+          "rules": [
+            {
+              "op": "residue",
+              "to": "extra"
+            }
+          ],
+          "source": "n",
+          "target": "s"
+        }
+      },
+      "from": "crossmap N04 extension: residue parses omitting optional from and exclude",
+      "id": "ops.residue.1",
+      "kind": "parse"
+    },
+    {
+      "document": {
+        "rules": [
+          {
+            "exclude": [
+              "secret"
+            ],
+            "from": "items[]",
+            "op": "residue",
+            "to": "out[].extra"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": true,
+      "from": "crossmap N04 extension: schema validates residue with optional exclude",
+      "id": "ops.residue.2",
+      "kind": "schema-validates"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "from": "meta.id",
+            "op": "move",
+            "to": "id"
+          },
+          {
+            "exclude": [
+              "transient"
+            ],
+            "op": "residue",
+            "to": "extra"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "direction": "encode",
+      "document": {
+        "meta": {
+          "empty": {},
+          "id": "1",
+          "tag": "cli"
+        },
+        "note": "hi",
+        "transient": "drop"
+      },
+      "expect": {
+        "output": {
+          "extra": {
+            "meta": {
+              "empty": {},
+              "tag": "cli"
+            },
+            "note": "hi"
+          },
+          "id": "1"
+        }
+      },
+      "from": "crossmap N04 extension: root residue captures unmapped keys and excludes excluded keys",
+      "id": "ops.residue.3",
+      "kind": "run"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "from": "meta.id",
+            "op": "move",
+            "to": "id"
+          },
+          {
+            "exclude": [
+              "transient"
+            ],
+            "op": "residue",
+            "to": "extra"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "direction": "decode",
+      "document": {
+        "extra": {
+          "meta": {
+            "empty": {},
+            "tag": "cli"
+          },
+          "note": "hi"
+        },
+        "id": "1"
+      },
+      "expect": {
+        "output": {
+          "meta": {
+            "empty": {},
+            "id": "1",
+            "tag": "cli"
+          },
+          "note": "hi"
+        }
+      },
+      "from": "crossmap N04 extension: root residue decodes back to native document",
+      "id": "ops.residue.4",
+      "kind": "run"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "from": "items[].name",
+            "op": "move",
+            "to": "entries[].label"
+          },
+          {
+            "from": "items[]",
+            "op": "residue",
+            "to": "entries[].extra"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "ok": true
+      },
+      "from": "crossmap N04 extension: array element residue round-trips sparse and empty elements",
+      "id": "ops.residue.5",
+      "kind": "round-trip",
+      "samples": [
+        {
+          "items": [
+            {
+              "name": "a"
+            },
+            {
+              "name": "b",
+              "qty": 2
+            }
+          ]
+        },
+        {
+          "items": []
+        }
+      ]
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "from": "id",
+            "op": "move",
+            "to": "id"
+          },
+          {
+            "exclude": [
+              "temp"
+            ],
+            "op": "residue",
+            "to": "extra"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "direction": "encode",
+      "document": {
+        "id": "1",
+        "temp": "skip"
+      },
+      "expect": {
+        "output": {
+          "id": "1"
+        }
+      },
+      "from": "crossmap N04 extension: empty root residue omits target key on encode",
+      "id": "ops.residue.6",
+      "kind": "run"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "from": "id",
+            "op": "move",
+            "to": "id"
+          },
+          {
+            "exclude": [
+              "secret"
+            ],
+            "op": "residue",
+            "to": "extra"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "direction": "decode",
+      "document": {
+        "extra": {
+          "secret": "leak"
+        },
+        "id": "1"
+      },
+      "expect": {
+        "error": {
+          "class": "RuleApplicationError",
+          "messageContains": [
+            "secret"
+          ],
+          "path": "extra",
+          "ruleIndex": 1
+        }
+      },
+      "from": "crossmap N04 extension: residue decode refuses excluded key inside captured residue",
+      "id": "ops.residue.7",
+      "kind": "run"
+    },
+    {
+      "crosswalk": {
+        "rules": [
+          {
+            "op": "residue",
+            "to": "extra1"
+          },
+          {
+            "op": "residue",
+            "to": "extra2"
+          }
+        ],
+        "source": "n",
+        "target": "s"
+      },
+      "expect": {
+        "issues": [
+          {
+            "message": "duplicate residue rule for from path: (root)",
+            "ruleIndex": 1
+          }
+        ]
+      },
+      "from": "crossmap N04 extension: validate rejects duplicate root residue rule",
+      "id": "ops.residue.8",
+      "kind": "validate"
+    }
+  ]
+}

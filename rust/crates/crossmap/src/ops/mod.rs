@@ -2,6 +2,7 @@
 //! [`crate::CrossmapError::RuleApplication`] naming the rule and its paths.
 
 pub(crate) mod aggregate;
+pub(crate) mod codec;
 pub(crate) mod format;
 pub(crate) mod template;
 

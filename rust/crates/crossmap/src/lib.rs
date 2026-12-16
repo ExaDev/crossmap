@@ -24,19 +24,22 @@ mod validate;
 mod when;
 
 pub use crosswalk::{
-    AggregateFunction, Crosswalk, Direction, FormatKind, OneWayRule, RuleSides, SinglePath,
-    TwoWayRule, parse_crosswalk, rule_sides,
+    AggregateFunction, Crosswalk, CrosswalkDef, Direction, FormatKind, OneWayRule, RuleSides,
+    SinglePath, TwoWayRule, UnionCase, parse_crosswalk, rule_sides,
 };
 pub use error::{CrossmapError, CrosswalkIssue, SyntaxIssue};
-pub use executor::{Compiled, compile_crosswalk, decode, encode};
+pub use executor::{
+    Compiled, compile_crosswalk, decode, decode_with_codecs, encode, encode_with_codecs,
+};
 pub use js::{canonical_json, js_ordered, stringify, stringify_pretty};
 pub use json_shape::Value;
+pub use ops::codec::{CodecRegistry, ValueCodec};
 pub use path::{
     EmptySite, PathMatch, PathStep, Reading, TrailStep, format_path, format_trail, is_path,
     parse_path, read_path, wildcard_count,
 };
-pub use roundtrip::assert_round_trip;
-pub use validate::validate_crosswalk;
+pub use roundtrip::{assert_round_trip, assert_round_trip_with_codecs};
+pub use validate::{validate_crosswalk, validate_crosswalk_with_codecs};
 pub use when::{Gate, When, WhenElement};
 
 // The Rust examples of the repository's README.md and docs/usage.md, compiled and run as this crate's doctests, so neither

@@ -8,9 +8,12 @@
 //! on one side; `when` references are well-formed paths whose wildcards bind to the element the rule visits; and a
 //! `default` writes one wildcard-free place.
 
-use crate::crosswalk::{Crosswalk, Direction, OneWayRule, RuleSides, rule_sides};
+use std::collections::BTreeSet;
+
+use crate::crosswalk::{Crosswalk, Direction, OneWayRule, RuleSides, TwoWayRule, rule_sides};
 use crate::error::CrosswalkIssue;
 use crate::js;
+use crate::ops::codec::CodecRegistry;
 use crate::path::{
     PathStep, canonical_path, format_path, is_path, parse_path, wildcard_arrays, wildcard_count,
 };
@@ -32,27 +35,220 @@ fn index(position: usize) -> i64 {
 /// Returns every issue found, empty when the crosswalk is sound. Issue indexes number the two-way rules first, then
 /// the one-way rules.
 pub fn validate_crosswalk(crosswalk: &Crosswalk) -> Vec<CrosswalkIssue> {
-    let rule_count = crosswalk.rules().len();
+    validate_internal(crosswalk, None)
+}
+
+/// Validates a parsed crosswalk structurally and checks that every `op: "codec"` rule references a
+/// codec registered in `codecs`.
+pub fn validate_crosswalk_with_codecs(
+    crosswalk: &Crosswalk,
+    codecs: &CodecRegistry,
+) -> Vec<CrosswalkIssue> {
+    validate_internal(crosswalk, Some(codecs))
+}
+
+fn validate_internal(crosswalk: &Crosswalk, codecs: Option<&CodecRegistry>) -> Vec<CrosswalkIssue> {
+    let mut known_defs = BTreeSet::new();
     let mut issues = Vec::new();
-    for (position, rule) in crosswalk.rules().iter().enumerate() {
-        let sides = rule_sides(rule);
-        let first = first_from(&sides);
-        check_wildcard_alignment(&sides, &first, index(position), &mut issues);
-        check_shared_arrays(&sides, &first, index(position), &mut issues);
-        check_when_paths(
-            rule.when().map(|when| when.json()),
-            index(position),
-            Some(&first),
+    for (name, _) in crosswalk.defs() {
+        if !known_defs.insert(name.as_str()) {
+            issues.push(CrosswalkIssue {
+                rule_index: BETWEEN_RULES,
+                message: format!("duplicate def name: {name}"),
+            });
+        }
+    }
+    validate_block(
+        crosswalk.rules(),
+        crosswalk.one_way(),
+        &known_defs,
+        codecs,
+        None,
+        None,
+        &mut issues,
+    );
+    for (name, def) in crosswalk.defs() {
+        validate_block(
+            &def.rules,
+            &def.one_way,
+            &known_defs,
+            codecs,
+            Some(&format!("def {name}")),
+            Some(BETWEEN_RULES),
             &mut issues,
         );
     }
-    for (position, rule) in crosswalk.one_way().iter().enumerate() {
+    issues
+}
+
+fn emit_issue(
+    issues: &mut Vec<CrosswalkIssue>,
+    fixed_rule_index: Option<i64>,
+    scope_prefix: Option<&str>,
+    rule_index: i64,
+    message: String,
+) {
+    let formatted = match scope_prefix {
+        Some(prefix) => format!("{prefix}: {message}"),
+        None => message,
+    };
+    issues.push(CrosswalkIssue {
+        rule_index: fixed_rule_index.unwrap_or(rule_index),
+        message: formatted,
+    });
+}
+
+fn validate_block(
+    rules: &[TwoWayRule],
+    one_way: &[OneWayRule],
+    known_defs: &BTreeSet<&str>,
+    codecs: Option<&CodecRegistry>,
+    scope_prefix: Option<&str>,
+    fixed_rule_index: Option<i64>,
+    issues: &mut Vec<CrosswalkIssue>,
+) {
+    let rule_count = rules.len();
+    let mut residue_froms: BTreeSet<String> = BTreeSet::new();
+
+    for (position, rule) in rules.iter().enumerate() {
+        let at = index(position);
+        let sides = rule_sides(rule);
+        let first = first_from(&sides);
+        let mut local_issues = Vec::new();
+        match rule {
+            TwoWayRule::Residue { from, .. } => {
+                let canonical = from
+                    .as_deref()
+                    .map(|p| canonical_path(p).unwrap_or_else(|| p.to_owned()))
+                    .unwrap_or_default();
+                if !residue_froms.insert(canonical.clone()) {
+                    let display = from.as_deref().unwrap_or("(root)");
+                    local_issues.push(CrosswalkIssue {
+                        rule_index: at,
+                        message: format!("duplicate residue rule for from path: {display}"),
+                    });
+                }
+                check_wildcard_alignment(&sides, &first, at, &mut local_issues);
+                check_shared_arrays(&sides, &first, at, &mut local_issues);
+            }
+            TwoWayRule::Union {
+                from, to, cases, ..
+            } => {
+                if from.is_some() && to.is_none() && wildcard_count(&first) > 0 {
+                    local_issues.push(CrosswalkIssue {
+                        rule_index: at,
+                        message: format!(
+                            "union rule with omitted target root cannot iterate wildcards in from ({})",
+                            from.as_deref().unwrap_or_default()
+                        ),
+                    });
+                } else if from.is_none()
+                    && let Some(to_path) = to
+                    && wildcard_count(&steps(to_path)) > 0
+                {
+                    local_issues.push(CrosswalkIssue {
+                        rule_index: at,
+                        message: format!(
+                            "union rule with omitted source root cannot iterate wildcards in to ({to_path})"
+                        ),
+                    });
+                } else {
+                    check_wildcard_alignment(&sides, &first, at, &mut local_issues);
+                    check_shared_arrays(&sides, &first, at, &mut local_issues);
+                }
+                for (case_idx, case) in cases.iter().enumerate() {
+                    let case_scope = match scope_prefix {
+                        Some(prefix) => format!("{prefix}: case {case_idx}"),
+                        None => format!("case {case_idx}"),
+                    };
+                    check_when_paths(
+                        case.encode_when.as_ref().map(|w| w.json()),
+                        fixed_rule_index.unwrap_or(at),
+                        Some(&[]),
+                        issues,
+                    );
+                    check_when_paths(
+                        case.decode_when.as_ref().map(|w| w.json()),
+                        fixed_rule_index.unwrap_or(at),
+                        Some(&[]),
+                        issues,
+                    );
+                    validate_block(
+                        &case.rules,
+                        &case.one_way,
+                        known_defs,
+                        codecs,
+                        Some(&case_scope),
+                        Some(fixed_rule_index.unwrap_or(at)),
+                        issues,
+                    );
+                }
+            }
+            TwoWayRule::Recurse { def, max_depth, .. } => {
+                if !known_defs.contains(def.as_str()) {
+                    local_issues.push(CrosswalkIssue {
+                        rule_index: at,
+                        message: format!("recurse rule references unknown def: {def}"),
+                    });
+                }
+                if let Some(depth) = max_depth
+                    && (*depth < 1 || *depth > 500)
+                {
+                    local_issues.push(CrosswalkIssue {
+                        rule_index: at,
+                        message: format!("recurse maxDepth must be between 1 and 500, got {depth}"),
+                    });
+                }
+                check_wildcard_alignment(&sides, &first, at, &mut local_issues);
+                check_shared_arrays(&sides, &first, at, &mut local_issues);
+            }
+            TwoWayRule::Codec { codec, .. } => {
+                if let Some(registry) = codecs
+                    && !registry.contains(codec)
+                {
+                    local_issues.push(CrosswalkIssue {
+                        rule_index: at,
+                        message: format!("unknown codec: {codec}"),
+                    });
+                }
+                check_wildcard_alignment(&sides, &first, at, &mut local_issues);
+                check_shared_arrays(&sides, &first, at, &mut local_issues);
+            }
+            _ => {
+                check_wildcard_alignment(&sides, &first, at, &mut local_issues);
+                check_shared_arrays(&sides, &first, at, &mut local_issues);
+            }
+        }
+        check_when_paths(
+            rule.when().map(|when| when.json()),
+            at,
+            Some(&first),
+            &mut local_issues,
+        );
+        for issue in local_issues {
+            emit_issue(
+                issues,
+                fixed_rule_index,
+                scope_prefix,
+                issue.rule_index,
+                issue.message,
+            );
+        }
+    }
+
+    for (position, rule) in one_way.iter().enumerate() {
         let at = index(rule_count + position);
-        check_when_paths(rule.when().map(|when| when.json()), at, None, &mut issues);
+        let mut local_issues = Vec::new();
+        check_when_paths(
+            rule.when().map(|when| when.json()),
+            at,
+            None,
+            &mut local_issues,
+        );
         match rule {
             OneWayRule::Default { to, .. } => {
                 if wildcard_count(&steps(to)) > 0 {
-                    issues.push(CrosswalkIssue {
+                    local_issues.push(CrosswalkIssue {
                         rule_index: at,
                         message: format!("a default rule's to path must be wildcard-free: {to}"),
                     });
@@ -60,7 +256,7 @@ pub fn validate_crosswalk(crosswalk: &Crosswalk) -> Vec<CrosswalkIssue> {
             }
             OneWayRule::Aggregate { from, to, .. } => {
                 if wildcard_count(&steps(from)) <= wildcard_count(&steps(to)) {
-                    issues.push(CrosswalkIssue {
+                    local_issues.push(CrosswalkIssue {
                         rule_index: at,
                         message: format!(
                             "an aggregate's from ({from}) needs more wildcards than its to ({to}): it combines the elements of the wildcards to drops"
@@ -70,11 +266,30 @@ pub fn validate_crosswalk(crosswalk: &Crosswalk) -> Vec<CrosswalkIssue> {
             }
             OneWayRule::Drop { .. } => {}
         }
+        for issue in local_issues {
+            emit_issue(
+                issues,
+                fixed_rule_index,
+                scope_prefix,
+                issue.rule_index,
+                issue.message,
+            );
+        }
     }
-    check_path_uniqueness(crosswalk, &mut issues);
-    check_wildcard_roots(crosswalk, &mut issues);
-    check_index_wildcard_mix(crosswalk, &mut issues);
-    issues
+
+    let mut local_cross = Vec::new();
+    check_path_uniqueness_block(rules, one_way, &mut local_cross);
+    check_wildcard_roots_block(rules, one_way, &mut local_cross);
+    check_index_wildcard_mix_block(rules, one_way, &mut local_cross);
+    for issue in local_cross {
+        emit_issue(
+            issues,
+            fixed_rule_index,
+            scope_prefix,
+            issue.rule_index,
+            issue.message,
+        );
+    }
 }
 
 /// A rule's first `from` path, parsed: the read side every gate and pairing is measured against.
@@ -200,10 +415,91 @@ fn note_path(paths: &mut Vec<(String, bool)>, path: &str) {
     }
 }
 
-fn check_path_uniqueness(crosswalk: &Crosswalk, issues: &mut Vec<CrosswalkIssue>) {
+fn collect_case_root_paths(
+    cases: &[crate::crosswalk::UnionCase],
+    from_paths: &mut BTreeSet<String>,
+    to_paths: &mut BTreeSet<String>,
+    collect_from: bool,
+    collect_to: bool,
+) {
+    for case in cases {
+        for rule in &case.rules {
+            match rule {
+                TwoWayRule::Union {
+                    from,
+                    to,
+                    cases: nested,
+                    ..
+                } => {
+                    let sub_from = collect_from && from.is_none();
+                    let sub_to = collect_to && to.is_none();
+                    if collect_from && let Some(p) = from {
+                        from_paths.insert(canonical_path(p).unwrap_or_else(|| p.clone()));
+                    }
+                    if collect_to && let Some(p) = to {
+                        to_paths.insert(canonical_path(p).unwrap_or_else(|| p.clone()));
+                    }
+                    if sub_from || sub_to {
+                        collect_case_root_paths(nested, from_paths, to_paths, sub_from, sub_to);
+                    }
+                }
+                _ => {
+                    let sides = rule_sides(rule);
+                    if collect_from {
+                        for p in &sides.from {
+                            from_paths.insert(canonical_path(p).unwrap_or_else(|| p.clone()));
+                        }
+                    }
+                    if collect_to {
+                        for p in &sides.to {
+                            to_paths.insert(canonical_path(p).unwrap_or_else(|| p.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        for ow in &case.one_way {
+            match ow {
+                OneWayRule::Drop { from, .. } if collect_from => {
+                    from_paths.insert(canonical_path(from).unwrap_or_else(|| from.clone()));
+                }
+                OneWayRule::Default { to, direction, .. }
+                | OneWayRule::Aggregate { to, direction, .. } => {
+                    if *direction == Direction::Encode && collect_to {
+                        to_paths.insert(canonical_path(to).unwrap_or_else(|| to.clone()));
+                    } else if *direction == Direction::Decode && collect_from {
+                        from_paths.insert(canonical_path(to).unwrap_or_else(|| to.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn check_path_uniqueness_block(
+    rules: &[TwoWayRule],
+    one_way: &[OneWayRule],
+    issues: &mut Vec<CrosswalkIssue>,
+) {
     let mut to_paths = Vec::new();
     let mut from_paths = Vec::new();
-    for rule in crosswalk.rules() {
+    for rule in rules {
+        if let TwoWayRule::Union {
+            from, to, cases, ..
+        } = rule
+            && (from.is_none() || to.is_none())
+        {
+            let mut u_from = BTreeSet::new();
+            let mut u_to = BTreeSet::new();
+            collect_case_root_paths(cases, &mut u_from, &mut u_to, from.is_none(), to.is_none());
+            for p in u_from {
+                note_path(&mut from_paths, &p);
+            }
+            for p in u_to {
+                note_path(&mut to_paths, &p);
+            }
+        }
         let sides = rule_sides(rule);
         for path in &sides.to {
             note_path(&mut to_paths, path);
@@ -212,7 +508,7 @@ fn check_path_uniqueness(crosswalk: &Crosswalk, issues: &mut Vec<CrosswalkIssue>
             note_path(&mut from_paths, path);
         }
     }
-    for rule in crosswalk.one_way() {
+    for rule in one_way {
         match rule {
             OneWayRule::Drop { from, .. } => note_path(&mut from_paths, from),
             // A decode-direction write lands in the source-shape document, where the two-way rules' from paths live.
@@ -245,9 +541,13 @@ fn check_path_uniqueness(crosswalk: &Crosswalk, issues: &mut Vec<CrosswalkIssue>
     }
 }
 
-fn check_wildcard_roots(crosswalk: &Crosswalk, issues: &mut Vec<CrosswalkIssue>) {
+fn check_wildcard_roots_block(
+    rules: &[TwoWayRule],
+    one_way: &[OneWayRule],
+    issues: &mut Vec<CrosswalkIssue>,
+) {
     let mut feeders: Vec<(String, String)> = Vec::new();
-    for (position, rule) in crosswalk.rules().iter().enumerate() {
+    for (position, rule) in rules.iter().enumerate() {
         let sides = rule_sides(rule);
         let from_arrays = wildcard_arrays(&first_from(&sides));
         for path in &sides.to {
@@ -270,8 +570,8 @@ fn check_wildcard_roots(crosswalk: &Crosswalk, issues: &mut Vec<CrosswalkIssue>)
             }
         }
     }
-    let rule_count = crosswalk.rules().len();
-    for (position, rule) in crosswalk.one_way().iter().enumerate() {
+    let rule_count = rules.len();
+    for (position, rule) in one_way.iter().enumerate() {
         let OneWayRule::Aggregate {
             from,
             to,
@@ -309,10 +609,13 @@ fn check_wildcard_roots(crosswalk: &Crosswalk, issues: &mut Vec<CrosswalkIssue>)
     }
 }
 
-fn check_index_wildcard_mix(crosswalk: &Crosswalk, issues: &mut Vec<CrosswalkIssue>) {
+fn check_index_wildcard_mix_block(
+    rules: &[TwoWayRule],
+    one_way: &[OneWayRule],
+    issues: &mut Vec<CrosswalkIssue>,
+) {
     let one_way_writes = |wanted: Direction| -> Vec<String> {
-        crosswalk
-            .one_way()
+        one_way
             .iter()
             .filter_map(|rule| match rule {
                 OneWayRule::Default { to, direction, .. }
@@ -325,17 +628,12 @@ fn check_index_wildcard_mix(crosswalk: &Crosswalk, issues: &mut Vec<CrosswalkIss
             })
             .collect()
     };
-    let mut from_side: Vec<String> = crosswalk
-        .rules()
+    let mut from_side: Vec<String> = rules
         .iter()
         .flat_map(|rule| rule_sides(rule).from)
         .collect();
     from_side.extend(one_way_writes(Direction::Decode));
-    let mut to_side: Vec<String> = crosswalk
-        .rules()
-        .iter()
-        .flat_map(|rule| rule_sides(rule).to)
-        .collect();
+    let mut to_side: Vec<String> = rules.iter().flat_map(|rule| rule_sides(rule).to).collect();
     to_side.extend(one_way_writes(Direction::Encode));
     for array in mixed_arrays(&from_side)
         .into_iter()

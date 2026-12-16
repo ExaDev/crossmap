@@ -6,7 +6,7 @@
 //! trilean's three-valued evaluator: a definite `true` applies the rule, and a definite `false` or an indeterminate
 //! result (the data needed to decide is absent) skips it.
 
-use json_shape::{Issue, Value};
+use json_shape::{Issue, IssueKind, Value};
 use trilean::evaluate::{Evaluation, Evaluator, Resolution, SyncResolvers};
 use trilean::schemas::{read, read_predicate};
 use trilean::{ComputedValue, JsonValue, PredicateNode};
@@ -75,6 +75,7 @@ impl When {
                 return Err(vec![Issue {
                     path: Vec::new(),
                     message: format!("trilean exports no schema named {PREDICATE_SCHEMA}"),
+                    kind: IssueKind::Other,
                 }]);
             }
         };
@@ -162,18 +163,31 @@ struct Resolvers<'a, 'e> {
     element: Option<&'e WhenElement<'e>>,
 }
 
-/// A scalar leaf as trilean's computed value; a record, an array or `null` is not found.
-fn scalar(value: Option<&Value>) -> Resolution {
+/// Converts a JSON scalar or array of scalars/lists into trilean's computed value; records, `null`, and arrays containing them return `None`.
+fn to_computed_value(value: &Value) -> Option<ComputedValue> {
     match value {
-        Some(Value::Number(number)) => Resolution::Found(ComputedValue::Number {
+        Value::Number(number) => Some(ComputedValue::Number {
             value: *number,
             unit: None,
         }),
-        Some(Value::String(text)) => Resolution::Found(ComputedValue::Text {
+        Value::String(text) => Some(ComputedValue::Text {
             value: text.clone(),
         }),
-        Some(Value::Bool(flag)) => Resolution::Found(ComputedValue::Boolean { value: *flag }),
-        _ => Resolution::Absent {
+        Value::Bool(flag) => Some(ComputedValue::Boolean { value: *flag }),
+        Value::Array(items) => items
+            .iter()
+            .map(to_computed_value)
+            .collect::<Option<Vec<_>>>()
+            .map(|items| ComputedValue::List { items }),
+        Value::Null | Value::Object(_) => None,
+    }
+}
+
+/// Resolves a located JSON value as a trilean computed value; missing, `null`, record, and non-list arrays resolve as absent.
+fn resolve_computed(value: Option<&Value>) -> Resolution {
+    match value.and_then(to_computed_value) {
+        Some(computed) => Resolution::Found(computed),
+        None => Resolution::Absent {
             not_yet_known: false,
         },
     }
@@ -231,13 +245,13 @@ impl<'a> SyncResolvers<Context<'a>> for Resolvers<'a, '_> {
             });
         };
         match context {
-            Context::Item(pairs) => Ok(scalar(
+            Context::Item(pairs) => Ok(resolve_computed(
                 pairs
                     .iter()
                     .find(|(name, _)| name == key)
                     .map(|(_, member)| member),
             )),
-            Context::Root => Ok(scalar(self.locate(key)?)),
+            Context::Root => Ok(resolve_computed(self.locate(key)?)),
         }
     }
 

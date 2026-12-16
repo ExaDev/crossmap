@@ -24,7 +24,7 @@ pub enum PathStep {
 
 /// One step of a concrete location: a record key or an array index. A trail is a path with every wildcard bound to an
 /// index, so a record key spelled `0` is never mistaken for the first element of an array.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TrailStep {
     /// A record key.
     Key(String),
@@ -268,6 +268,28 @@ pub(crate) fn walk<'a>(
     Ok(walker.walk(0, root)?.then_some(walker.empties))
 }
 
+/// Reads every present location a path addresses without failing if an intermediate key or element is absent.
+///
+/// Used by `residue` decode so omitted empty residue containers on individual array elements do not mask residue on
+/// sibling elements.
+pub(crate) fn walk_optional<'a>(
+    root: &'a Value,
+    steps: &[PathStep],
+    gate: Option<&ElementGate<'_>>,
+    visit: &mut Visit<'_, 'a>,
+) -> Result<Vec<EmptySite>, CrossmapError> {
+    let mut walker = Walker {
+        steps,
+        gate,
+        visit,
+        trail: Vec::new(),
+        indexes: Vec::new(),
+        empties: Vec::new(),
+    };
+    walker.walk_optional(0, root)?;
+    Ok(walker.empties)
+}
+
 struct Walker<'s, 'g, 'v, 'a> {
     steps: &'s [PathStep],
     gate: Option<&'g ElementGate<'g>>,
@@ -329,6 +351,59 @@ impl<'a> Walker<'_, '_, '_, 'a> {
                     }
                 }
                 Ok(true)
+            }
+        }
+    }
+
+    fn walk_optional(&mut self, position: usize, value: &'a Value) -> Result<(), CrossmapError> {
+        let Some(step) = self.steps.get(position) else {
+            return (self.visit)(&self.trail, value);
+        };
+        match step {
+            PathStep::Key(key) => {
+                let Some(child) = own_member(value, key) else {
+                    return Ok(());
+                };
+                self.trail.push(TrailStep::Key(key.clone()));
+                self.walk_optional(position + 1, child)?;
+                self.trail.pop();
+                Ok(())
+            }
+            PathStep::Index(index) => {
+                let Some(child) = value.as_array().and_then(|items| items.get(*index)) else {
+                    return Ok(());
+                };
+                self.trail.push(TrailStep::Index(*index));
+                self.walk_optional(position + 1, child)?;
+                self.trail.pop();
+                Ok(())
+            }
+            PathStep::Wildcard => {
+                let Some(items) = value.as_array() else {
+                    return Ok(());
+                };
+                let ordinal = self.indexes.len();
+                if items.is_empty() {
+                    self.empties.push(EmptySite {
+                        trail: self.trail.clone(),
+                        wildcard: ordinal,
+                    });
+                }
+                let gated = self.gate.filter(|gate| gate.arity == ordinal + 1);
+                for (index, item) in items.iter().enumerate() {
+                    self.trail.push(TrailStep::Index(index));
+                    self.indexes.push(index);
+                    let admitted = match gated {
+                        Some(gate) => (gate.admit)(&self.indexes)?,
+                        None => true,
+                    };
+                    if admitted {
+                        self.walk_optional(position + 1, item)?;
+                    }
+                    self.indexes.pop();
+                    self.trail.pop();
+                }
+                Ok(())
             }
         }
     }

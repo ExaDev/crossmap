@@ -1,84 +1,454 @@
-//! The Python binding of crossmap: the `crosswalk_codec._native` extension module, which the pure Python package
-//! `crosswalk_codec` re-exports.
+//! The pure-Rust Python binding of crossmap, exposing the single extension module `crosswalk_codec`.
 //!
 //! Documents cross the boundary as native Python values (`dict`, `list`, `str`, `int`, `float`, `bool`, `None`),
-//! converted once in each direction straight between the Python objects and the codec's [`Value`], never through JSON
-//! text. The codec runs with the interpreter detached, so other Python threads run while a document is translated.
-//!
-//! Errors are raised as the exception classes `crosswalk_codec._errors` defines, constructed from the fields of the
-//! [`CrossmapError`] they report, so a Python caller reads the same rule index, path and sample index the Rust error
-//! carries, and the message is the one the Rust error displays.
+//! converted once in each direction straight between Python objects and [`Value`], never through JSON text. The codec
+//! runs with the interpreter detached, so other Python threads run while a document is translated.
 
 #![forbid(unsafe_code)]
 
 mod convert;
 
 use crossmap::{
-    CrossmapError, Crosswalk, CrosswalkIssue, PathStep, SyntaxIssue, TrailStep, Value,
+    CrossmapError as CoreError, Crosswalk, CrosswalkIssue, PathStep, SyntaxIssue, TrailStep, Value,
     assert_round_trip, compile_crosswalk, decode, encode, format_path, parse_crosswalk, parse_path,
     read_path, rule_sides, validate_crosswalk,
 };
-use pyo3::exceptions::PyValueError;
+use pyo3::create_exception;
+use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyCFunction, PyDict, PyList, PyTuple, PyType};
 
 use convert::{from_value, to_value};
 
-/// The module the exception and issue classes live in.
-const ERRORS_MODULE: &str = "crosswalk_codec._errors";
+create_exception!(
+    crosswalk_codec,
+    CrossmapError,
+    PyException,
+    "The root of the errors crossmap raises."
+);
 
-/// The Python exception for a codec error: an instance of the matching `crosswalk_codec._errors` class, or a
-/// `ValueError` for a `when` predicate that cannot be evaluated at all, which every package reports outside its error
-/// classes.
-fn raise(py: Python<'_>, error: CrossmapError) -> PyErr {
+struct ErrorClasses {
+    syntax: Py<PyType>,
+    structure: Py<PyType>,
+    rule_application: Py<PyType>,
+    round_trip_mismatch: Py<PyType>,
+}
+
+static ERROR_CLASSES: PyOnceLock<ErrorClasses> = PyOnceLock::new();
+
+const PUBLIC_NAMES: [&str; 20] = [
+    "CompiledCrosswalk",
+    "CrossmapError",
+    "Crosswalk",
+    "CrosswalkIssue",
+    "CrosswalkStructureError",
+    "CrosswalkSyntaxError",
+    "JsonValue",
+    "RoundTripMismatchError",
+    "RuleApplicationError",
+    "RuleSides",
+    "SyntaxIssue",
+    "__version__",
+    "assert_round_trip",
+    "compile_crosswalk",
+    "decode",
+    "encode",
+    "json_schema_text",
+    "parse_crosswalk",
+    "rule_sides",
+    "validate_crosswalk",
+];
+
+/// One reason a crosswalk document or a path failed its schema or grammar, naming the offending field.
+#[pyclass(frozen, eq, name = "SyntaxIssue", module = "crosswalk_codec")]
+#[derive(PartialEq)]
+struct PySyntaxIssue {
+    message: String,
+}
+
+#[pymethods]
+impl PySyntaxIssue {
+    #[new]
+    fn new(message: String) -> Self {
+        Self { message }
+    }
+
+    /// The offending field or reason reported by the parser.
+    #[getter]
+    fn message(&self) -> &str {
+        &self.message
+    }
+
+    fn __repr__(&self) -> String {
+        format!("SyntaxIssue(message={:?})", self.message)
+    }
+
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyType>, (String,))> {
+        Ok((py.get_type::<Self>(), (self.message.clone(),)))
+    }
+}
+
+/// One structural defect of a crosswalk that parses.
+#[pyclass(frozen, eq, name = "CrosswalkIssue", module = "crosswalk_codec")]
+#[derive(PartialEq)]
+struct PyCrosswalkIssue {
+    rule_index: i64,
+    message: String,
+}
+
+#[pymethods]
+impl PyCrosswalkIssue {
+    #[new]
+    fn new(rule_index: i64, message: String) -> Self {
+        Self {
+            rule_index,
+            message,
+        }
+    }
+
+    /// The 0-based index numbering two-way rules first, then one-way rules, or negative between rules.
+    #[getter]
+    fn rule_index(&self) -> i64 {
+        self.rule_index
+    }
+
+    /// Description of the structural defect.
+    #[getter]
+    fn message(&self) -> &str {
+        &self.message
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "CrosswalkIssue(rule_index={}, message={:?})",
+            self.rule_index, self.message
+        )
+    }
+
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyType>, (i64, String))> {
+        Ok((
+            py.get_type::<Self>(),
+            (self.rule_index, self.message.clone()),
+        ))
+    }
+}
+
+/// The paths a two-way rule reads and writes: encode reads `from_` and writes `to`, decode the reverse.
+#[pyclass(frozen, eq, name = "RuleSides", module = "crosswalk_codec")]
+#[derive(PartialEq)]
+struct PyRuleSides {
+    from_: Vec<String>,
+    to: Vec<String>,
+}
+
+#[pymethods]
+impl PyRuleSides {
+    #[new]
+    fn new(from_: &Bound<'_, PyAny>, to: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let from_ = from_
+            .try_iter()?
+            .map(|item| item?.extract::<String>())
+            .collect::<PyResult<Vec<String>>>()?;
+        let to = to
+            .try_iter()?
+            .map(|item| item?.extract::<String>())
+            .collect::<PyResult<Vec<String>>>()?;
+        Ok(Self { from_, to })
+    }
+
+    /// The source-side path(s) read on encode and written on decode.
+    #[getter(from_)]
+    fn from_<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.from_)
+    }
+
+    /// The target-side path(s) written on encode and read on decode.
+    #[getter]
+    fn to<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.to)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("RuleSides(from_={:?}, to={:?})", self.from_, self.to)
+    }
+
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {
+        let from_ = PyTuple::new(py, &self.from_)?;
+        let to = PyTuple::new(py, &self.to)?;
+        Ok((py.get_type::<Self>(), PyTuple::new(py, [from_, to])?))
+    }
+}
+
+#[pyfunction]
+fn syntax_error_init(slf: &Bound<'_, PyAny>, issues: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = slf.py();
+    let items: Vec<Py<PyAny>> = issues
+        .try_iter()?
+        .map(|item| item.map(Bound::unbind))
+        .collect::<PyResult<_>>()?;
+    let mut core_issues = Vec::with_capacity(items.len());
+    for item in &items {
+        let message = item.bind(py).getattr("message")?.extract::<String>()?;
+        core_issues.push(SyntaxIssue { message });
+    }
+    let tuple = PyTuple::new(py, items)?;
+    slf.setattr("issues", tuple)?;
+    let formatted = CoreError::Syntax {
+        issues: core_issues,
+    }
+    .to_string();
+    py.get_type::<PyException>()
+        .getattr("__init__")?
+        .call1((slf, formatted))?;
+    Ok(())
+}
+
+#[pyfunction]
+fn syntax_error_reduce<'py>(
+    slf: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyType>, (Bound<'py, PyAny>,))> {
+    Ok((slf.get_type(), (slf.getattr("issues")?,)))
+}
+
+#[pyfunction]
+fn structure_error_init(slf: &Bound<'_, PyAny>, issues: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = slf.py();
+    let items: Vec<Py<PyAny>> = issues
+        .try_iter()?
+        .map(|item| item.map(Bound::unbind))
+        .collect::<PyResult<_>>()?;
+    let mut core_issues = Vec::with_capacity(items.len());
+    for item in &items {
+        let bound = item.bind(py);
+        let rule_index = bound.getattr("rule_index")?.extract::<i64>()?;
+        let message = bound.getattr("message")?.extract::<String>()?;
+        core_issues.push(CrosswalkIssue {
+            rule_index,
+            message,
+        });
+    }
+    let tuple = PyTuple::new(py, items)?;
+    slf.setattr("issues", tuple)?;
+    let formatted = CoreError::Structure {
+        issues: core_issues,
+    }
+    .to_string();
+    py.get_type::<PyException>()
+        .getattr("__init__")?
+        .call1((slf, formatted))?;
+    Ok(())
+}
+
+#[pyfunction]
+fn structure_error_reduce<'py>(
+    slf: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyType>, (Bound<'py, PyAny>,))> {
+    Ok((slf.get_type(), (slf.getattr("issues")?,)))
+}
+
+#[pyfunction]
+fn rule_application_error_init(
+    slf: &Bound<'_, PyAny>,
+    rule_index: i64,
+    path: String,
+    detail: String,
+) -> PyResult<()> {
+    let py = slf.py();
+    slf.setattr("rule_index", rule_index)?;
+    slf.setattr("path", &path)?;
+    slf.setattr("detail", &detail)?;
+    let formatted = CoreError::RuleApplication {
+        rule_index,
+        path,
+        detail,
+    }
+    .to_string();
+    py.get_type::<PyException>()
+        .getattr("__init__")?
+        .call1((slf, formatted))?;
+    Ok(())
+}
+
+#[pyfunction]
+fn rule_application_error_reduce<'py>(
+    slf: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {
+    let args = PyTuple::new(
+        slf.py(),
+        [
+            slf.getattr("rule_index")?,
+            slf.getattr("path")?,
+            slf.getattr("detail")?,
+        ],
+    )?;
+    Ok((slf.get_type(), args))
+}
+
+#[pyfunction]
+fn round_trip_mismatch_error_init(
+    slf: &Bound<'_, PyAny>,
+    sample_index: usize,
+    path: String,
+    detail: String,
+) -> PyResult<()> {
+    let py = slf.py();
+    slf.setattr("sample_index", sample_index)?;
+    slf.setattr("path", &path)?;
+    slf.setattr("detail", &detail)?;
+    let formatted = CoreError::RoundTripMismatch {
+        sample_index,
+        path,
+        detail,
+    }
+    .to_string();
+    py.get_type::<PyException>()
+        .getattr("__init__")?
+        .call1((slf, formatted))?;
+    Ok(())
+}
+
+#[pyfunction]
+fn round_trip_mismatch_error_reduce<'py>(
+    slf: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {
+    let args = PyTuple::new(
+        slf.py(),
+        [
+            slf.getattr("sample_index")?,
+            slf.getattr("path")?,
+            slf.getattr("detail")?,
+        ],
+    )?;
+    Ok((slf.get_type(), args))
+}
+
+fn make_error_class(
+    type_fn: &Bound<'_, PyAny>,
+    partialmethod: &Bound<'_, PyAny>,
+    bases: &Bound<'_, PyTuple>,
+    name: &str,
+    doc: &str,
+    init_fn: Bound<'_, PyCFunction>,
+    reduce_fn: Bound<'_, PyCFunction>,
+) -> PyResult<Py<PyType>> {
+    let py = type_fn.py();
+    let ns = PyDict::new(py);
+    ns.set_item("__module__", "crosswalk_codec")?;
+    ns.set_item("__doc__", doc)?;
+    ns.set_item("__init__", partialmethod.call1((init_fn,))?)?;
+    ns.set_item("__reduce__", partialmethod.call1((reduce_fn,))?)?;
+    let cls = type_fn.call1((name, bases, ns))?.cast_into::<PyType>()?;
+    Ok(cls.unbind())
+}
+
+fn build_error_classes(py: Python<'_>) -> PyResult<ErrorClasses> {
+    let builtins = py.import("builtins")?;
+    let type_fn = builtins.getattr("type")?;
+    let partialmethod = py.import("functools")?.getattr("partialmethod")?;
+    let bases = PyTuple::new(py, [py.get_type::<CrossmapError>()])?;
+
+    let syntax = make_error_class(
+        &type_fn,
+        &partialmethod,
+        &bases,
+        "CrosswalkSyntaxError",
+        "A crosswalk document or a path fails its schema or grammar. Carries every issue found, not just the first.",
+        wrap_pyfunction!(syntax_error_init, py)?,
+        wrap_pyfunction!(syntax_error_reduce, py)?,
+    )?;
+    let structure = make_error_class(
+        &type_fn,
+        &partialmethod,
+        &bases,
+        "CrosswalkStructureError",
+        "A crosswalk parses but its rule list cannot execute as written. Carries what `validate_crosswalk` reports.",
+        wrap_pyfunction!(structure_error_init, py)?,
+        wrap_pyfunction!(structure_error_reduce, py)?,
+    )?;
+    let rule_application = make_error_class(
+        &type_fn,
+        &partialmethod,
+        &bases,
+        "RuleApplicationError",
+        "A rule cannot be applied to a document.",
+        wrap_pyfunction!(rule_application_error_init, py)?,
+        wrap_pyfunction!(rule_application_error_reduce, py)?,
+    )?;
+    let round_trip_mismatch = make_error_class(
+        &type_fn,
+        &partialmethod,
+        &bases,
+        "RoundTripMismatchError",
+        "`decode(encode(sample))` differs from the sample on a path the crosswalk promises to preserve.",
+        wrap_pyfunction!(round_trip_mismatch_error_init, py)?,
+        wrap_pyfunction!(round_trip_mismatch_error_reduce, py)?,
+    )?;
+
+    Ok(ErrorClasses {
+        syntax,
+        structure,
+        rule_application,
+        round_trip_mismatch,
+    })
+}
+
+fn error_classes(py: Python<'_>) -> PyResult<&'static ErrorClasses> {
+    ERROR_CLASSES.get_or_try_init(py, || build_error_classes(py))
+}
+
+/// The Python exception for a codec error, or a `ValueError` for an unevaluable `when` predicate.
+fn raise(py: Python<'_>, error: CoreError) -> PyErr {
     match build_exception(py, error) {
         Ok(exception) => exception,
         Err(failure) => failure,
     }
 }
 
-fn build_exception(py: Python<'_>, error: CrossmapError) -> PyResult<PyErr> {
-    let errors = py.import(ERRORS_MODULE)?;
+fn build_exception(py: Python<'_>, error: CoreError) -> PyResult<PyErr> {
+    let classes = error_classes(py)?;
     let instance = match error {
-        CrossmapError::Syntax { issues } => {
-            let class = errors.getattr("SyntaxIssue")?;
-            let issues: Vec<Bound<'_, PyAny>> = issues
+        CoreError::Syntax { issues } => {
+            let py_issues: Vec<PySyntaxIssue> = issues
                 .into_iter()
-                .map(|issue| class.call1((issue.message,)))
-                .collect::<PyResult<_>>()?;
-            errors
-                .getattr("CrosswalkSyntaxError")?
-                .call1((PyList::new(py, issues)?,))?
+                .map(|issue| PySyntaxIssue {
+                    message: issue.message,
+                })
+                .collect();
+            classes.syntax.bind(py).call1((py_issues,))?
         }
-        CrossmapError::Structure { issues } => errors
-            .getattr("CrosswalkStructureError")?
-            .call1((issue_list(py, issues)?,))?,
-        CrossmapError::RuleApplication {
+        CoreError::Structure { issues } => {
+            let py_issues: Vec<PyCrosswalkIssue> = issues
+                .into_iter()
+                .map(|issue| PyCrosswalkIssue {
+                    rule_index: issue.rule_index,
+                    message: issue.message,
+                })
+                .collect();
+            classes.structure.bind(py).call1((py_issues,))?
+        }
+        CoreError::RuleApplication {
             rule_index,
             path,
             detail,
-        } => errors
-            .getattr("RuleApplicationError")?
+        } => classes
+            .rule_application
+            .bind(py)
             .call1((rule_index, path, detail))?,
-        CrossmapError::RoundTripMismatch {
+        CoreError::RoundTripMismatch {
             sample_index,
             path,
             detail,
-        } => errors
-            .getattr("RoundTripMismatchError")?
+        } => classes
+            .round_trip_mismatch
+            .bind(py)
             .call1((sample_index, path, detail))?,
-        CrossmapError::WhenEvaluation { message } => return Ok(PyValueError::new_err(message)),
+        CoreError::WhenEvaluation { message } => return Ok(PyValueError::new_err(message)),
     };
     Ok(PyErr::from_value(instance))
-}
-
-fn issue_list(py: Python<'_>, issues: Vec<CrosswalkIssue>) -> PyResult<Bound<'_, PyList>> {
-    let class = py.import(ERRORS_MODULE)?.getattr("CrosswalkIssue")?;
-    let issues: Vec<Bound<'_, PyAny>> = issues
-        .into_iter()
-        .map(|issue| class.call1((issue.rule_index, issue.message)))
-        .collect::<PyResult<_>>()?;
-    PyList::new(py, issues)
 }
 
 /// A parsed crosswalk: defaults filled in, kept paths turned into moves, every `to` present. It is immutable, and the
@@ -189,12 +559,18 @@ fn py_parse_crosswalk(py: Python<'_>, document: &Bound<'_, PyAny>) -> PyResult<P
 
 /// Every structural defect of the crosswalk's rule list, empty when it can execute.
 #[pyfunction(name = "validate_crosswalk")]
-fn py_validate_crosswalk<'py>(
-    py: Python<'py>,
-    crosswalk: &Bound<'py, PyCrosswalk>,
-) -> PyResult<Bound<'py, PyList>> {
+fn py_validate_crosswalk(
+    py: Python<'_>,
+    crosswalk: &Bound<'_, PyCrosswalk>,
+) -> Vec<PyCrosswalkIssue> {
     let inner = &crosswalk.get().inner;
-    issue_list(py, py.detach(|| validate_crosswalk(inner)))
+    py.detach(|| validate_crosswalk(inner))
+        .into_iter()
+        .map(|issue| PyCrosswalkIssue {
+            rule_index: issue.rule_index,
+            message: issue.message,
+        })
+        .collect()
 }
 
 /// Validates and prepares the crosswalk now, raising `CrosswalkStructureError` here rather than on the first document.
@@ -246,15 +622,24 @@ fn py_assert_round_trip(
         .map_err(|error| raise(py, error))
 }
 
-/// The `from` and `to` paths of a two-way rule, as two lists. The rule is a JSON rule document, such as an element of
-/// a parsed crosswalk's `rules`; it is parsed as a crosswalk's only rule, so a syntax error names it as `rules.0`.
+/// The `from` and `to` paths of a two-way rule, as a `RuleSides` pair of tuples.
 #[pyfunction(name = "rule_sides")]
-fn py_rule_sides(py: Python<'_>, rule: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, Vec<String>)> {
-    let rule = to_value(rule, "rule")?;
+fn py_rule_sides(py: Python<'_>, rule: &Bound<'_, PyAny>) -> PyResult<PyRuleSides> {
+    let rule_value = if rule.is_instance_of::<PyDict>() {
+        to_value(rule, "rule")?
+    } else {
+        let mapping_abc = py.import("collections.abc")?.getattr("Mapping")?;
+        if rule.is_instance(&mapping_abc)? {
+            let as_dict = py.import("builtins")?.getattr("dict")?.call1((rule,))?;
+            to_value(&as_dict, "rule")?
+        } else {
+            to_value(rule, "rule")?
+        }
+    };
     let document = Value::Object(vec![
         ("source".to_owned(), Value::String(String::new())),
         ("target".to_owned(), Value::String(String::new())),
-        ("rules".to_owned(), Value::Array(vec![rule])),
+        ("rules".to_owned(), Value::Array(vec![rule_value])),
     ]);
     let crosswalk = parse_crosswalk(&document).map_err(|error| raise(py, error))?;
     let sides = crosswalk
@@ -262,56 +647,10 @@ fn py_rule_sides(py: Python<'_>, rule: &Bound<'_, PyAny>) -> PyResult<(Vec<Strin
         .first()
         .map(rule_sides)
         .ok_or_else(|| PyValueError::new_err("the rule did not parse"))?;
-    Ok((sides.from, sides.to))
-}
-
-/// The message a `CrosswalkSyntaxError` with these issue messages displays.
-#[pyfunction]
-fn format_syntax_error(messages: Vec<String>) -> String {
-    CrossmapError::Syntax {
-        issues: messages
-            .into_iter()
-            .map(|message| SyntaxIssue { message })
-            .collect(),
-    }
-    .to_string()
-}
-
-/// The message a `CrosswalkStructureError` with these `(rule index, message)` issues displays.
-#[pyfunction]
-fn format_structure_error(issues: Vec<(i64, String)>) -> String {
-    CrossmapError::Structure {
-        issues: issues
-            .into_iter()
-            .map(|(rule_index, message)| CrosswalkIssue {
-                rule_index,
-                message,
-            })
-            .collect(),
-    }
-    .to_string()
-}
-
-/// The message a `RuleApplicationError` displays.
-#[pyfunction]
-fn format_rule_application_error(rule_index: i64, path: String, detail: String) -> String {
-    CrossmapError::RuleApplication {
-        rule_index,
-        path,
-        detail,
-    }
-    .to_string()
-}
-
-/// The message a `RoundTripMismatchError` displays.
-#[pyfunction]
-fn format_round_trip_mismatch(sample_index: usize, path: String, detail: String) -> String {
-    CrossmapError::RoundTripMismatch {
-        sample_index,
-        path,
-        detail,
-    }
-    .to_string()
+    Ok(PyRuleSides {
+        from_: sides.from,
+        to: sides.to,
+    })
 }
 
 fn step_dict<'py>(py: Python<'py>, step: &PathStep) -> PyResult<Bound<'py, PyDict>> {
@@ -358,8 +697,7 @@ fn py_format_path(py: Python<'_>, path: &str) -> PyResult<String> {
         .map_err(|error| raise(py, error))
 }
 
-/// What a path addresses in a document: `None` when it is absent, else its matches (trail and value) and the empty
-/// arrays its wildcards met (trail and wildcard ordinal). Not public API, as for `parse_path`.
+/// What a path addresses in a document: `None` when it is absent, else its matches and empty arrays. Not public API.
 #[pyfunction(name = "read_path")]
 fn py_read_path<'py>(
     py: Python<'py>,
@@ -391,8 +729,7 @@ fn py_read_path<'py>(
     Ok(Some(reading))
 }
 
-/// Whether the command reads an argument as a URL. Not public API: the conformance runner reads the command's argument
-/// classification through it.
+/// Whether the command reads an argument as a URL. Not public API.
 #[pyfunction]
 fn is_url(argument: &str) -> bool {
     crossmap_cli::is_url(argument)
@@ -404,16 +741,43 @@ fn run_command(py: Python<'_>, args: Vec<String>) -> i32 {
     py.detach(|| crossmap_cli::run(&args, &mut crossmap_cli::StandardStreams))
 }
 
+/// Console script entry point reading `sys.argv[1:]` after flushing Python's standard streams.
+#[pyfunction(name = "_cli_main")]
+fn py_cli_main(py: Python<'_>) -> PyResult<i32> {
+    let sys = py.import("sys")?;
+    sys.getattr("stdout")?.call_method0("flush")?;
+    sys.getattr("stderr")?.call_method0("flush")?;
+    let argv: Vec<String> = sys.getattr("argv")?.extract()?;
+    let args: Vec<String> = argv.into_iter().skip(1).collect();
+    Ok(py.detach(|| crossmap_cli::run(&args, &mut crossmap_cli::StandardStreams)))
+}
+
 /// The crosswalk format's JSON Schema as text, byte for byte the `schemas/crossmap.schema.json` the npm package ships.
 #[pyfunction]
 fn json_schema_text() -> String {
     crossmap::schema::json_schema_text()
 }
 
+/// A bidirectional crosswalk codec: one rule document derives both encode and decode between two JSON shapes.
 #[pymodule]
-fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+fn crosswalk_codec(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = module.py();
+    let classes = error_classes(py)?;
+
     module.add_class::<PyCrosswalk>()?;
     module.add_class::<PyCompiled>()?;
+    module.add_class::<PySyntaxIssue>()?;
+    module.add_class::<PyCrosswalkIssue>()?;
+    module.add_class::<PyRuleSides>()?;
+    module.add("CrossmapError", py.get_type::<CrossmapError>())?;
+    module.add("CrosswalkSyntaxError", classes.syntax.bind(py))?;
+    module.add("CrosswalkStructureError", classes.structure.bind(py))?;
+    module.add("RuleApplicationError", classes.rule_application.bind(py))?;
+    module.add(
+        "RoundTripMismatchError",
+        classes.round_trip_mismatch.bind(py),
+    )?;
+
     module.add_function(wrap_pyfunction!(py_parse_crosswalk, module)?)?;
     module.add_function(wrap_pyfunction!(py_validate_crosswalk, module)?)?;
     module.add_function(wrap_pyfunction!(py_compile_crosswalk, module)?)?;
@@ -421,16 +785,19 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(py_decode, module)?)?;
     module.add_function(wrap_pyfunction!(py_assert_round_trip, module)?)?;
     module.add_function(wrap_pyfunction!(py_rule_sides, module)?)?;
-    module.add_function(wrap_pyfunction!(format_syntax_error, module)?)?;
-    module.add_function(wrap_pyfunction!(format_structure_error, module)?)?;
-    module.add_function(wrap_pyfunction!(format_rule_application_error, module)?)?;
-    module.add_function(wrap_pyfunction!(format_round_trip_mismatch, module)?)?;
+    module.add_function(wrap_pyfunction!(json_schema_text, module)?)?;
     module.add_function(wrap_pyfunction!(py_parse_path, module)?)?;
     module.add_function(wrap_pyfunction!(py_format_path, module)?)?;
     module.add_function(wrap_pyfunction!(py_read_path, module)?)?;
     module.add_function(wrap_pyfunction!(is_url, module)?)?;
     module.add_function(wrap_pyfunction!(run_command, module)?)?;
-    module.add_function(wrap_pyfunction!(json_schema_text, module)?)?;
-    module.add("VERSION", crossmap_cli::VERSION)?;
+    module.add_function(wrap_pyfunction!(py_cli_main, module)?)?;
+
+    module.add("__version__", crossmap_cli::VERSION)?;
+    module.add(
+        "JsonValue",
+        "dict[str, JsonValue] | list[JsonValue] | str | int | float | bool | None",
+    )?;
+    module.add("__all__", PUBLIC_NAMES.to_vec())?;
     Ok(())
 }

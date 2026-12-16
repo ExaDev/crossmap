@@ -155,6 +155,13 @@
         "ts": []
       }
     },
+    "crossmap/ops/codec.json": {
+      "cases": 5,
+      "skip": {
+        "rust": [],
+        "ts": []
+      }
+    },
     "crossmap/ops/enum.json": {
       "cases": 5,
       "skip": {
@@ -183,6 +190,20 @@
         "ts": []
       }
     },
+    "crossmap/ops/recurse.json": {
+      "cases": 6,
+      "skip": {
+        "rust": [],
+        "ts": []
+      }
+    },
+    "crossmap/ops/residue.json": {
+      "cases": 8,
+      "skip": {
+        "rust": [],
+        "ts": []
+      }
+    },
     "crossmap/ops/scale.json": {
       "cases": 8,
       "skip": {
@@ -199,6 +220,13 @@
     },
     "crossmap/ops/template.json": {
       "cases": 17,
+      "skip": {
+        "rust": [],
+        "ts": []
+      }
+    },
+    "crossmap/ops/union.json": {
+      "cases": 7,
       "skip": {
         "rust": [],
         "ts": []

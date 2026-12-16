@@ -7,7 +7,7 @@
       "kind": "schema-canonical"
     },
     {
-      "expect": "https://cdn.jsdelivr.net/npm/trilean@{trileanVersion}/schemas/trilean.schema.json#/$defs/PredicateNode",
+      "expect": "https://raw.githubusercontent.com/ExaDev/trilean/main/schemas/trilean.schema.json#/$defs/PredicateNode",
       "from": "src/../scripts/generate-json-schema.unit.test.ts: the built JSON Schema > refs trilean's published predicate schema at the installed version",
       "id": "json-schema.schema.2",
       "kind": "schema-when-ref"
@@ -94,8 +94,8 @@
       "pointer": "/$schema"
     },
     {
-      "expect": "https://cdn.jsdelivr.net/npm/crossmap@{packageVersion}/schemas/crossmap.schema.json",
-      "from": "scripts/generate-json-schema.ts: the schema's own address is version-pinned on the package version",
+      "expect": "https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json",
+      "from": "scripts/generate-json-schema.ts: the schema uses the canonical raw GitHub URL",
       "id": "json-schema.schema.14",
       "kind": "schema-pointer",
       "pointer": "/$id"

@@ -10,8 +10,9 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import crosswalk_codec
 import pytest
+
+import crosswalk_codec
 from crosswalk_codec import (
     CompiledCrosswalk,
     CrossmapError,
@@ -74,15 +75,16 @@ def test_returns_the_repository_schema_byte_for_byte() -> None:
     # The committed schema this wheel was built from, which the npm package ships and the crate generates.
     committed = (Path(__file__).resolve().parents[4] / "schemas" / "crossmap.schema.json").read_bytes()
     assert crosswalk_codec.json_schema_text().encode() == committed
-    assert json.loads(crosswalk_codec.json_schema_text())["$id"].endswith(
-        f"/crossmap@{crosswalk_codec.__version__}/schemas/crossmap.schema.json"
+    assert (
+        json.loads(crosswalk_codec.json_schema_text())["$id"]
+        == "https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json"
     )
 
 
 def test_ships_its_type_information() -> None:
     package = Path(crosswalk_codec.__file__).parent
     assert (package / "py.typed").is_file()
-    assert (package / "_native.pyi").is_file()
+    assert (package / "__init__.pyi").is_file()
 
 
 def test_the_version_is_the_distribution_version() -> None:

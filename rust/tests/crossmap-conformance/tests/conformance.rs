@@ -755,7 +755,8 @@ fn schema_case(entry: &Value, kind: &str, expect: &Value) -> Result<Vec<String>,
         }
         "schema-rule-requires-to" => {
             let op = text(entry, "op").ok_or("the case has no op")?;
-            let rules = pointer_get(&schema, "/$defs/Crosswalk/properties/rules/items/oneOf")
+            let rules = pointer_get(&schema, "/$defs/TwoWayRule/oneOf")
+                .or_else(|| pointer_get(&schema, "/$defs/Crosswalk/properties/rules/items/oneOf"))
                 .and_then(Value::as_array)
                 .ok_or("the schema has no list of two-way rules")?;
             match rules.iter().find(|rule| {

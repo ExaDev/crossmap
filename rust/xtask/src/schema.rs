@@ -53,10 +53,7 @@ fn schema_path() -> PathBuf {
 mod tests {
     use super::*;
     use crossmap::Value;
-    use crossmap::schema::{PACKAGE_VERSION, TRILEAN_VERSION, json_schema_text};
-
-    /// The crossmap version the pre-port schema was published with, which its `$id` names.
-    const PRE_PORT_VERSION: &str = "0.11.1";
+    use crossmap::schema::{json_schema_text, schema_id, trilean_schema_id};
 
     fn read(path: &Path) -> String {
         fs::read_to_string(path)
@@ -72,38 +69,34 @@ mod tests {
     }
 
     #[test]
-    fn the_generated_schema_is_byte_for_byte_the_pre_port_one() {
-        let pre_port =
-            read(&repository().join("rust/tests/fixtures/pre-port-crossmap.schema.json")).replace(
-                &format!("/crossmap@{PRE_PORT_VERSION}/"),
-                &format!("/crossmap@{PACKAGE_VERSION}/"),
-            );
-        assert!(
-            json_schema_text() == pre_port,
-            "the generated schema differs from the one the TypeScript generator wrote"
+    fn the_generated_schema_uses_canonical_raw_github_urls() {
+        let parsed: Value = serde_json::from_str(&json_schema_text()).unwrap_or(Value::Null);
+        assert_eq!(
+            parsed.get("$id").and_then(Value::as_str),
+            Some(schema_id().as_str())
         );
-    }
-
-    #[test]
-    fn the_trilean_pin_is_the_one_the_pre_port_schema_names() {
-        let pre_port: Value = serde_json::from_str(&read(
-            &repository().join("rust/tests/fixtures/pre-port-crossmap.schema.json"),
-        ))
-        .unwrap_or(Value::Null);
-        let reference = pre_port
+        assert_eq!(
+            schema_id(),
+            "https://raw.githubusercontent.com/ExaDev/crossmap/main/schemas/crossmap.schema.json"
+        );
+        let when_ref = parsed
             .get("$defs")
-            .and_then(|definitions| definitions.get("When"))
+            .and_then(|defs| defs.get("When"))
             .and_then(|when| when.get("$ref"))
             .and_then(Value::as_str);
         assert_eq!(
-            reference,
+            when_ref,
             Some(
-                format!(
-                    "https://cdn.jsdelivr.net/npm/trilean@{TRILEAN_VERSION}/schemas/trilean.schema.json#/$defs/PredicateNode"
-                )
-                .as_str()
-            ),
-            "TRILEAN_VERSION is not the trilean release the pre-port schema's `when` reference names"
+                "https://raw.githubusercontent.com/ExaDev/trilean/main/schemas/trilean.schema.json#/$defs/PredicateNode"
+            )
+        );
+        let trilean: Value = serde_json::from_str(&read(
+            &repository().join("rust/tests/fixtures/trilean.schema.json"),
+        ))
+        .unwrap_or(Value::Null);
+        assert_eq!(
+            trilean.get("$id").and_then(Value::as_str),
+            Some(trilean_schema_id().as_str())
         );
     }
 
