@@ -1,3 +1,9 @@
+## [0.13.0](https://github.com/ExaDev/crossmap/compare/v0.12.5...v0.13.0) (2026-12-16)
+
+### Features
+
+* add residue, union, recurse, and codec ops with raw schema URLs and pure-Rust bindings ([#91](https://github.com/ExaDev/crossmap/issues/91)) ([a8e814b](https://github.com/ExaDev/crossmap/commit/a8e814b68ab028db29ac33a4451b6e53f8cb9551))
+
 ## [0.12.5](https://github.com/ExaDev/crossmap/compare/v0.12.4...v0.12.5) (2026-11-23)
 
 ### Bug Fixes
