@@ -1,3 +1,9 @@
+## [0.13.1](https://github.com/ExaDev/crossmap/compare/v0.13.0...v0.13.1) (2026-12-26)
+
+### Continuous Integration
+
+* run on GitHub-hosted runners ([5ec4ba2](https://github.com/ExaDev/crossmap/commit/5ec4ba26beb7a6dedcda3fce0694a4ebd0ee45a7))
+
 ## [0.13.0](https://github.com/ExaDev/crossmap/compare/v0.12.5...v0.13.0) (2026-12-16)
 
 ### Features
