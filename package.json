@@ -1,16 +1,12 @@
 {
   "name": "crossmap-repository",
   "private": true,
-  "description": "The repository's release tooling (semantic-release, commitlint, husky): the published npm package is packages/crossmap",
+  "description": "The repository's release tooling (commitlint, husky): the published npm package is packages/crossmap",
   "devDependencies": {
     "@commitlint/cli": "21.2.3",
     "@commitlint/config-conventional": "21.2.3",
-    "@semantic-release/changelog": "7.0.0",
-    "@semantic-release/git": "11.0.1",
-    "conventional-changelog-conventionalcommits": "9.3.1",
     "husky": "9.1.7",
-    "lint-staged": "17.6.0",
-    "semantic-release": "25.0.9"
+    "lint-staged": "17.6.0"
   },
   "engines": {
     "node": ">=22"

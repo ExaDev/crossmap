@@ -206,6 +206,11 @@ jobs:
       # The crates against the version and schema the verify job checks the other artefacts against, so all three carry one of each.
       - name: Check the crates' version and schema
         run: python3 -I scripts/verify-artefacts.py rust/target/package crates
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}crates
+          path: rust/target/package/*.crate
+          if-no-files-found: error
 
   # PyPI's and npm's own pre-publish checks over exactly what would be uploaded, with no credential: `twine check --strict` reads the wheels' and the sdist's metadata as PyPI would, and `npm publish --dry-run` packs and checks the tarball.
   publish-dry-run:

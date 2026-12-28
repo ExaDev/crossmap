@@ -1,11 +1,10 @@
-"""Tests of scripts/release-version.py, each run on a copy of the files it reads and writes, so the checkout is never changed.
+"""Tests of scripts/release-version.py, each run on a copy of the files it reads, so the checkout is never changed.
 
 Run with `python3 -I scripts/test_release_version.py`.
 """
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -42,24 +41,7 @@ class ReleaseVersionTest(unittest.TestCase):
         version = tomllib.loads((ROOT / "rust" / "Cargo.toml").read_text())["workspace"]["package"]["version"]
         self.assertEqual(result.stdout, f"{version}\n")
 
-    def test_set_writes_every_file_but_the_schema_and_changes_nothing_else(self) -> None:
-        before = {path: path.read_text() for path in self.root.rglob("*") if path.is_file()}
-        old = run(self.root, "get").stdout.strip()
-        self.assertEqual(run(self.root, "set", "7.8.9-rc.1").returncode, 0)
-
-        result = run(self.root, "get")
-        self.assertEqual((result.returncode, result.stdout), (0, "7.8.9-rc.1\n"), result.stderr)
-
-        for path, text in before.items():
-            after = path.read_text()
-            # Every changed line is a version line that now names the new version where it named the old one.
-            changed = [(old_line, new_line) for old_line, new_line in zip(text.splitlines(), after.splitlines(), strict=True) if old_line != new_line]
-            for old_line, new_line in changed:
-                self.assertEqual(old_line.replace(old, "7.8.9-rc.1"), new_line, path)
-        lock = tomllib.loads((self.root / "rust" / "Cargo.lock").read_text())["package"]
-        self.assertTrue(all(package["version"] != "7.8.9-rc.1" for package in lock if "source" in package))
-        self.assertEqual(json.loads((self.root / "packages" / "crossmap" / "package.json").read_text())["version"], "7.8.9-rc.1")
-
+    def test_another_repositorys_schema_is_refused(self) -> None:
         schema = self.root / "schemas" / "crossmap.schema.json"
         schema.write_text(schema.read_text().replace("/ExaDev/crossmap/", "/other/repo/"))
         bad = run(self.root, "check")
@@ -75,7 +57,7 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertIn(f"packages/crossmap/package.json: version 0.0.0, and rust/Cargo.toml has {version}", result.stderr)
 
     def test_bad_usage_is_refused(self) -> None:
-        for arguments in [[], ["set"], ["set", "v1.2.3"], ["set", "1.2"], ["bump"]]:
+        for arguments in [[], ["set", "1.2.3"], ["bump"]]:
             self.assertEqual(run(self.root, *arguments).returncode, 2, arguments)
 
 

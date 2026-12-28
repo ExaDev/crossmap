@@ -17,7 +17,7 @@ license = "MIT"
 repository = "https://github.com/ExaDev/crossmap"
 
 [workspace.dependencies]
-# A published crate's requirement on its sibling carries the release version, which crates.io resolves the dependency by; scripts/release-version.py writes it with the workspace version.
+# A published crate's requirement on its sibling carries the release version, which crates.io resolves the dependency by; sendforth writes it with the workspace version.
 crossmap = { path = "crates/crossmap", version = "=0.13.1" }
 # Without its native reader, which only the binary and the conformance runner turn on: the wasm binding uses the
 # command's pure steps and leaves the reading to its host.

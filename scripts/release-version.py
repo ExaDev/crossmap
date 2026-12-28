@@ -1,11 +1,10 @@
-"""The one release version of the crate, the wheel and the npm package, read from and written to every file that carries it.
+"""The one release version of the crate, the wheel and the npm package, read from every file that carries it.
 
-The version is `[workspace.package] version` in rust/Cargo.toml. Every workspace crate inherits it, the wheel takes it from the Python binding's crate (pyproject.toml declares the version dynamic), and the npm manifest and the lock file repeat it, so they are written with it and checked against it. The schema's `$id` names it too; the schema is regenerated from the crate after a `set`, never edited here.
+The version is `[workspace.package] version` in rust/Cargo.toml. Every workspace crate inherits it, the wheel takes it from the Python binding's crate (pyproject.toml declares the version dynamic), and the npm manifest and the lock file repeat it, so they are checked against it. sendforth writes them all when it releases.
 
 Usage:
   release-version.py get            prints the version, after checking every file agrees with it
   release-version.py check          the same check, printing nothing on success
-  release-version.py set <version>  writes the version into every file that carries it (rust/Cargo.toml, its sibling crate requirements, rust/Cargo.lock, the npm manifest); run `sh scripts/rust.sh xtask schema` afterwards to regenerate the schema whose `$id` names it
 
 Exits 1, naming each file, when they disagree, and 2 for bad usage.
 """
@@ -22,15 +21,11 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_MANIFEST = ROOT / "rust" / "Cargo.toml"
 LOCK = ROOT / "rust" / "Cargo.lock"
 SCHEMA = ROOT / "schemas" / "crossmap.schema.json"
-# The published npm package's manifest. The repository root's package.json holds only the release tooling and no version: semantic-release reads the last release from the tags.
+# The published npm package's manifest. The repository root's package.json holds only the release tooling and no version: sendforth reads the last release from the tags.
 NPM_MANIFEST = ROOT / "packages" / "crossmap" / "package.json"
 
-# A semantic version as semantic-release writes one: no leading `v`, an optional pre-release and build part.
-VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
 # A workspace dependency on a published sibling crate, whose exact requirement carries the release version: `crossmap = { path = "crates/crossmap", version = "=1.2.3" ... }`.
 SIBLING_REQUIREMENT = re.compile(r'(?m)^(crossmap(?:-cli)? = \{ path = "crates/[^"]+", version = "=)([^"]+)(")')
-# The `version = "..."` line of `[workspace.package]`, the only version line in that table.
-WORKSPACE_VERSION_LINE = re.compile(r'(?ms)^(\[workspace\.package\]\n(?:(?!^\[).)*?^version = ")([^"]+)(")')
 
 
 def workspace_version() -> str:
@@ -88,32 +83,6 @@ def disagreements(version: str) -> list[str]:
     return problems
 
 
-def set_version(version: str) -> None:
-    """Writes `version` into rust/Cargo.toml, rust/Cargo.lock and the npm manifest."""
-    manifest = WORKSPACE_MANIFEST.read_text()
-    written, count = WORKSPACE_VERSION_LINE.subn(lambda match: f"{match.group(1)}{version}{match.group(3)}", manifest)
-    if count != 1:
-        message = f"{WORKSPACE_MANIFEST}: found {count} [workspace.package] version lines, expected 1"
-        raise ValueError(message)
-    written = SIBLING_REQUIREMENT.sub(lambda match: f"{match.group(1)}{version}{match.group(3)}", written)
-    WORKSPACE_MANIFEST.write_text(written)
-
-    members = workspace_members()
-    entries = LOCK.read_text().split("\n[[package]]\n")
-    for at, entry in enumerate(entries):
-        name = re.search(r'^name = "([^"]+)"$', entry, re.MULTILINE)
-        if name and name.group(1) in members and not re.search(r"^source = ", entry, re.MULTILINE):
-            entries[at] = re.sub(r'^version = "[^"]+"$', f'version = "{version}"', entry, count=1, flags=re.MULTILINE)
-    LOCK.write_text("\n[[package]]\n".join(entries))
-
-    text = NPM_MANIFEST.read_text()
-    written, count = re.subn(r'^(  "version": ")[^"]+(")', lambda match: f"{match.group(1)}{version}{match.group(2)}", text, count=1, flags=re.MULTILINE)
-    if count != 1:
-        message = f"{NPM_MANIFEST}: no top-level version field"
-        raise ValueError(message)
-    NPM_MANIFEST.write_text(written)
-
-
 def main(arguments: list[str]) -> int:
     """Runs the command line; returns the exit status."""
     match arguments:
@@ -126,9 +95,6 @@ def main(arguments: list[str]) -> int:
                 return 1
             if command == "get":
                 print(version)
-            return 0
-        case ["set", version] if VERSION_PATTERN.fullmatch(version):
-            set_version(version)
             return 0
         case _:
             print(__doc__, file=sys.stderr)

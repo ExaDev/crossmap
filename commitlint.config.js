@@ -1,8 +1,7 @@
-import { commitTypes } from './release.config.js';
-
 export default {
   extends: ['@commitlint/config-conventional'],
   rules: {
-    'type-enum': [2, 'always', commitTypes.map((t) => t.type)],
+    // Every type here has a section in sendforth.config.toml, so no commit releases without appearing in the notes.
+    'type-enum': [2, 'always', ['feat', 'fix', 'perf', 'revert', 'refactor', 'docs', 'style', 'test', 'build', 'ci', 'chore']],
   },
 };
