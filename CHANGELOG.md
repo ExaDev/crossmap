@@ -1,3 +1,9 @@
+## [0.13.2](https://github.com/ExaDev/crossmap/compare/v0.13.1...v0.13.2) (2026-12-28)
+
+### Continuous Integration
+
+- release with sendforth ([deb3fd1](https://github.com/ExaDev/crossmap/commit/deb3fd1f2864911a1c5fb9f32e83a53aada66bdd))
+
 ## [0.13.1](https://github.com/ExaDev/crossmap/compare/v0.13.0...v0.13.1) (2026-12-26)
 
 ### Continuous Integration
