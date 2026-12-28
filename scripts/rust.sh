@@ -12,7 +12,6 @@
 #   python-stubs-check      fails when crosswalk_codec.pyi is not what xtask python-stubs generates
 #   published-dependencies  fails, naming them, while a published crate's path dependency outside the workspace is not on crates.io at its required version
 #   publish-dry-run         packages the published crates (crossmap, crossmap-cli) together, leaving the .crate files in target/package, and builds each from its package, without uploading
-#   publish                 publishes them to crates.io, with the token in CARGO_REGISTRY_TOKEN
 #   packaged-schema         prints the schema the packaged crossmap crate generates, built from its .crate file alone (run publish-dry-run first)
 #   xtask <arguments>       the repository's build tasks: `xtask npm crossmap` builds the npm package from the wasm binding, `xtask schema` writes the schema, `xtask python-stubs` writes the Python type stub
 #   install-wasm-bindgen    installs the wasm-bindgen command line tool at the version Cargo.lock pins, unless that version is already installed
@@ -57,10 +56,6 @@ case "$task" in
     # shellcheck disable=SC2086 # $published is a list of arguments.
     cargo publish --locked --dry-run $published
     ;;
-  publish)
-    # shellcheck disable=SC2086 # $published is a list of arguments.
-    cargo publish --locked $published
-    ;;
   packaged-schema)
     version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "crossmap"))')
     crate="$PWD/target/package/crossmap-$version.crate"
@@ -82,7 +77,7 @@ case "$task" in
     fi
     ;;
   *)
-    echo "usage: rust.sh fmt|clippy|test|conformance|bench|deny|schema-check|python-stubs-check|published-dependencies|publish-dry-run|publish|packaged-schema|xtask|install-wasm-bindgen [arguments]" >&2
+    echo "usage: rust.sh fmt|clippy|test|conformance|bench|deny|schema-check|python-stubs-check|published-dependencies|publish-dry-run|packaged-schema|xtask|install-wasm-bindgen [arguments]" >&2
     exit 2
     ;;
 esac

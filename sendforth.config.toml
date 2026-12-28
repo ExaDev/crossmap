@@ -1,0 +1,41 @@
+#:schema https://github.com/ExaDev/sendforth/releases/latest/download/sendforth.schema.json
+
+# The crates, the wheel and the npm package are one codec, released together at one version.
+[groups.crossmap]
+mode = "fixed"
+members = ["*"]
+tag = "v{version}"
+
+# Every commit releases, whatever it changes: at least a patch.
+[versioning]
+types = { "*" = "patch" }
+initial_development.major = "major"
+
+[user_facing]
+enabled = false
+
+[commit]
+mode = "commit"
+
+[changelog]
+
+[notes]
+sections = [
+  { title = "Features", types = ["feat"] },
+  { title = "Bug Fixes", types = ["fix"] },
+  { title = "Performance Improvements", types = ["perf"] },
+  { title = "Reverts", types = ["revert"] },
+  { title = "Code Refactoring", types = ["refactor"] },
+  { title = "Documentation", types = ["docs"] },
+  { title = "Styles", types = ["style"] },
+  { title = "Tests", types = ["test"] },
+  { title = "Build System", types = ["build"] },
+  { title = "Continuous Integration", types = ["ci"] },
+  { title = "Chores", types = ["chore"] },
+]
+
+[publish.cargo]
+
+[publish.npm]
+
+[publish.python]
