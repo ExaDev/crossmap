@@ -1,3 +1,9 @@
+## [0.13.3](https://github.com/ExaDev/crossmap/compare/v0.13.2...v0.13.3) (2026-12-30)
+
+### Bug Fixes
+
+- **build:** give crossmap-conformance the workspace's version in the lockfile ([54847b8](https://github.com/ExaDev/crossmap/commit/54847b8c7db9aa895f43be71c11b96251d972f3a))
+
 ## [0.13.2](https://github.com/ExaDev/crossmap/compare/v0.13.1...v0.13.2) (2026-12-28)
 
 ### Continuous Integration
