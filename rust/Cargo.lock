@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "crossmap-conformance"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "crossmap",
  "crossmap-cli",
